@@ -1,12 +1,12 @@
 {
-  "marketOpen": false,
-  "lastUpdated": "2026-12-01T10:16:02.835Z",
-  "dataSource": "broker",
+  "marketOpen": true,
+  "lastUpdated": "2026-12-02T03:45:06.005Z",
+  "dataSource": "nse",
   "indices": {
     "NIFTY": {
-      "price": 25893.25,
-      "change": -257.3,
-      "changePct": -0.98
+      "price": 25800.7,
+      "change": -92.55,
+      "changePct": -0.36
     },
     "SENSEX": {
       "price": 84483.08,
@@ -14,14 +14,14 @@
       "changePct": -0.63
     },
     "BANKNIFTY": {
-      "price": 64168.05,
-      "change": -619.1,
-      "changePct": -0.96
+      "price": 63955.7,
+      "change": -212.35,
+      "changePct": -0.33
     }
   },
   "indexSources": {
-    "NIFTY": "kotak",
-    "BANKNIFTY": "kotak",
+    "NIFTY": "nse",
+    "BANKNIFTY": "nse",
     "SENSEX": "kotak"
   },
   "breadth": {
@@ -284,17 +284,5 @@
       "price": 1433.6,
       "change": -0.08
     }
-  ],
-  "optionHighs": {
-    "NIFTY-25850-PE": 187.4
-  },
-  "optionLows": {
-    "NIFTY-25850-PE": 128.25
-  },
-  "optionHighsPostIds": {
-    "NIFTY-25850-PE": "ad2d304c-8053-4ca8-adda-f7a821a36ba6"
-  },
-  "optionLowsPostIds": {
-    "NIFTY-25850-PE": "ad2d304c-8053-4ca8-adda-f7a821a36ba6"
-  }
+  ]
 }
