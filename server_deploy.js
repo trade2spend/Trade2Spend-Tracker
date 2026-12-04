@@ -65,7 +65,16 @@ import { fileURLToPath } from 'url';
 import { exec } from 'child_process';
 import { createHmac } from 'crypto';
 import bcrypt from 'bcryptjs';
+import { createRequire } from 'module';
 const __dirname  = path.dirname(fileURLToPath(import.meta.url));
+// checkpoint uat_trade_unlock_require_fix (2026-11-28) — package.json has "type": "module",
+// so this whole file runs as an ES module, where the plain `require` used below (line ~360,
+// loading trade_unlock_shared.js) never existed as a global in the first place — it has
+// been throwing "require is not defined" on every single startup since that code was
+// written (2026-10-25), unrelated to tonight's deploys or any PM2/Node-version issue (all
+// ruled out live). createRequire() is Node's standard, documented way to get a working
+// require() inside an ES module, for loading a plain CommonJS/UMD file like this one.
+const require = createRequire(import.meta.url);
 const STATE_FILE   = path.join(__dirname, 'state.json');
 const HOLIDAY_FILE = path.join(__dirname, '.holiday_state.json');
 
@@ -106,12 +115,17 @@ const GEMINI_KEY     = process.env.GEMINI_KEY     || '';
 const GROQ_KEY       = process.env.GROQ_KEY       || '';
 // ── UAT SUPABASE PROXY ────────────────────────────────────────────────────────
 const UAT_SB_URL    = 'https://ivjyadnspyobzgbdoajj.supabase.co';
-const UAT_SB_KEY    = process.env.UAT_SUPABASE_KEY   || '';
+// checkpoint uat_phase5_rls_prep (2026-11-24) — UAT_SB_KEY (the public anon key env var,
+// UAT_SUPABASE_KEY) removed. Every server-side UAT call now uses UAT_SB_SVC_KEY below
+// (sbFetchUat and /uat-member-sb switched today); nothing server-side needs the public key
+// any more. The public key itself still lives in uat.html/login_uat.html's own page source —
+// that is unchanged by this and is a separate, later step (closing it requires removing the
+// permissive database policies that still allow it, tracked separately, not done here).
 // checkpoint uat_admin_login (2026-11-10) — UAT-only privileged key, used ONLY by the new
 // /uat-admin-* routes. No fallback to UAT_SUPABASE_KEY on purpose: the login-pass table must
 // never be reachable with the public anon key. Unset → those routes return 503 (fail closed).
 const UAT_SB_SVC_KEY = process.env.UAT_SUPABASE_SERVICE_KEY || '';
-const UAT_PROXY_SEC = process.env.UAT_PROXY_SECRET   ;
+// checkpoint uat_door3_posts_admin_sb (2026-11-24) — UAT_PROXY_SEC removed along with /uat-sb.
 const PROD_PROXY_SEC    = process.env.PROD_PROXY_SECRET  ;
 const TOTP_DEPLOY_SEC   = process.env.TOTP_DEPLOY_SECRET || '';
 
@@ -265,11 +279,54 @@ function _validateMemberToken(token) {
   if (Date.now() > entry.expiresAt) { _memberSessionTokens.delete(token); _memberDeviceTokens.delete(entry.deviceId); return null; }
   return entry;
 }
+// checkpoint gap1_member_token_revocation (2026-11-29) — same shape as the existing
+// _revokeAdminDeviceToken. Called only after Supabase confirms the matching sessions
+// row was actually updated (see /uat-member-sb's write path) — never on a bare
+// request claim, so this always revokes exactly the device whose row just changed.
+function _revokeMemberDeviceToken(deviceId) {
+  const old = _memberDeviceTokens.get(deviceId);
+  if (old) { _memberSessionTokens.delete(old); _memberDeviceTokens.delete(deviceId); }
+}
 // A resolved caller counts as "entitled to full content" under the SAME rule the client
 // already uses everywhere (e.g. uat.html:1282-1283, 2995, login_uat.html:566-567) — tier
 // paid OR free_access OR is_admin. Never derived from anything the client claims directly.
-function _memberIsUnlockedViewer(entry) {
-  return !!(entry && (entry.isAdmin || entry.tier === 'paid' || entry.freeAccess));
+//
+// checkpoint uat_bugS04_fresh_tier (2026-11-27) — entry.tier/freeAccess/isAdmin are frozen at
+// login for up to MEMBER_TOKEN_TTL_MS (24h), so an admin downgrade/upgrade mid-session wasn't
+// reflected in what posts actually got sent until that token expired (BUG-S04 residual).
+// _freshEntitlement() now does one real members-table read per decision, cached briefly
+// (FRESH_ENTITLEMENT_TTL_MS) per member — the existing 30s client poll means this gets called
+// roughly every 30s per active member anyway, so the short cache keeps that from becoming two
+// DB reads per tick instead of one. Falls back to the token's own (stale) values only if the
+// DB read itself fails, so a transient Supabase hiccup degrades to prior behavior rather than
+// breaking the posts fetch outright.
+const _freshEntitlementCache = new Map(); // memberId -> { data: {tier,free_access,is_admin}|null, at }
+const FRESH_ENTITLEMENT_TTL_MS = 15000;
+// Returns { data } where data is the member row's entitlement fields, or null if the DB query
+// itself succeeded but found no matching row (member deleted — a real fact, cached and used to
+// fail CLOSED below, never confused with a failed query). Throws on an actual DB/network error
+// — deliberately NOT caught here — so the caller can tell "member not found" (lock) apart from
+// "couldn't check" (fall back to the token's stale value) — Codex review 2026-11-27 caught the
+// original version collapsing both cases into the same fail-open fallback.
+async function _freshEntitlement(memberId) {
+  const hit = _freshEntitlementCache.get(memberId);
+  if (hit && Date.now() - hit.at < FRESH_ENTITLEMENT_TTL_MS) return hit;
+  const rows = await sbFetchUat(`members?id=eq.${memberId}&select=tier,free_access,is_admin`);
+  const result = { data: (rows && rows[0]) || null, at: Date.now() };
+  _freshEntitlementCache.set(memberId, result);
+  return result;
+}
+async function _memberIsUnlockedViewer(entry) {
+  if (!entry) return false;
+  let fresh;
+  try {
+    fresh = await _freshEntitlement(entry.memberId);
+  } catch (e) {
+    console.error('[uat] _freshEntitlement lookup failed', e.message);
+    return !!(entry.isAdmin || entry.tier === 'paid' || entry.freeAccess); // real DB error — fall back to the token's own value
+  }
+  if (!fresh.data) return false; // queried fine, member row not found — fail CLOSED, never fall back to the token here
+  return !!(fresh.data.is_admin || fresh.data.tier === 'paid' || fresh.data.free_access);
 }
 
 // Applies the free-viewer redaction rules to a /uat-member-sb posts result set:
@@ -316,8 +373,15 @@ async function _redactPostsForFreeViewer(rows) {
 // Reaches the VM's disk via the EXISTING /http-update self-update mechanism (see that
 // handler below), which already fetches server.js itself from the same public repo via an
 // authenticated trigger + a write-then-restart cycle, not a live eval.
+// checkpoint uat_trade_unlock_require_fix (2026-11-28) — lives in shared/, not flat next to
+// server.js: this project's package.json has "type":"module", so a plain .js file sitting
+// next to server.js would itself be loaded as an ES module too (no real module.exports,
+// require()/createRequire would silently return {} instead of the real functions — confirmed
+// by direct reproduction, not assumed). shared/package.json pins just that one subfolder back
+// to CommonJS, which is what this file actually is (it's also loaded as a plain browser
+// <script> — can't be an ES module either way).
 let T2SUnlock;
-try { T2SUnlock = require('./trade_unlock_shared.js'); }
+try { T2SUnlock = require('./shared/trade_unlock_shared.js'); }
 catch (e) { console.error('[stage1] trade_unlock_shared.js not found on disk yet — paid_only trade_alert redaction disabled until next /http-update. Updates-tab redaction (Part A) is unaffected.', e.message); T2SUnlock = null; }
 
 // Device-slot registration for the admin PIN flow — server-side equivalent of
@@ -738,8 +802,10 @@ async function sbFetch(path, opts = {}) {
   return text ? JSON.parse(text) : [];
 }
 
-// ── /prod-sb + /uat-sb ALLOWLIST (checkpoint prodsb_allowlist, 2026-10-20, Finding C) ──
-// Both proxies used to forward ANY {table, method} to Supabase using the service-role
+// ── /prod-sb ALLOWLIST (checkpoint prodsb_allowlist, 2026-10-20, Finding C) ──
+// /uat-sb used to share this same allowlist pattern; it was removed entirely 2026-11-24
+// (checkpoint uat_door3_posts_admin_sb) — see _UAT_ADMIN_RULES.posts above instead.
+// This proxy used to forward ANY {table, method} to Supabase using the service-role
 // key (bypasses every RLS rule already built this project). This allowlist restricts
 // each proxy to exactly the tables + HTTP methods its real callers actually use.
 //
@@ -772,16 +838,9 @@ const PROD_SB_RULES = {
   push_subscriptions: ['GET', 'POST', 'DELETE'],
   read_receipts:      ['GET', 'POST'],
 };
-const UAT_SB_RULES = {
-  members:          ['GET', 'PATCH', 'POST'],
-  sessions:         ['GET', 'PATCH'],
-  posts:            ['GET', 'PATCH', 'POST'],
-  access_requests:  ['GET', 'PATCH'],
-  keep_alive_log:   ['GET', 'PATCH', 'POST', 'DELETE'],
-  feature_flags:    ['GET', 'PATCH'],
-  audit_log:        ['GET', 'POST', 'DELETE'],
-  device_blocks:    ['GET', 'POST', 'DELETE'],
-};
+// checkpoint uat_door3_posts_admin_sb (2026-11-24) — UAT_SB_RULES removed along with /uat-sb
+// itself; admin_uat.html's posts calls now go through /uat-admin-sb's own rules (_UAT_ADMIN_RULES
+// above), which already require a real admin pass, unlike the static token this replaced.
 function _sbProxyTable(path) { return String(path || '').split('?')[0]; }
 function _sbProxyAllowed(rules, path, method) {
   const allowedMethods = rules[_sbProxyTable(path)];
@@ -819,11 +878,19 @@ function _sbProxyBlocksSensitiveFields(path, method, bodyStr) {
 
 // checkpoint pin_hash_consolidated (2026-10-18) — UAT Supabase variant of sbFetch, used
 // server-side by /uat-verify-pin, /uat-setup-pin, and the stale-lock cleanup job.
+// checkpoint uat_phase5_rls_prep (2026-11-24) — switched from UAT_SB_KEY (the same public
+// anon key sitting in uat.html's own page source) to UAT_SB_SVC_KEY (private, server-only,
+// already proven working since 2026-11-10 via /uat-admin-sb). Confirmed via direct query of
+// the live UAT database (pg_policies) that every table this function touches currently has a
+// wide-open "proxy_all" policy for anon (ALL operations, no conditions) — so this key switch
+// changes no observable behavior today; it only matters once that policy is later removed
+// (tracked separately, not done here), at which point these calls keep working unaffected
+// while the public key's own direct access actually gets cut off.
 async function sbFetchUat(path, opts = {}) {
   const { headers: extraHdrs, ...rest } = opts;
   const r = await fetch(`${UAT_SB_URL}/rest/v1/${path}`, {
     ...rest,
-    headers: { 'apikey': UAT_SB_KEY, 'Authorization': `Bearer ${UAT_SB_KEY}`, 'Content-Type': 'application/json', 'Prefer': 'return=representation', ...(extraHdrs || {}) }
+    headers: { 'apikey': UAT_SB_SVC_KEY, 'Authorization': `Bearer ${UAT_SB_SVC_KEY}`, 'Content-Type': 'application/json', 'Prefer': 'return=representation', ...(extraHdrs || {}) }
   });
   const text = await r.text();
   return text ? JSON.parse(text) : [];
@@ -839,6 +906,30 @@ async function _uatFreshActiveSessions(memberId) {
   try { await sbFetchUat(`sessions?member_id=eq.${memberId}&is_active=eq.true&or=(last_active.lt.${cutoff},last_active.is.null)`, { method: 'PATCH', body: JSON.stringify({ is_active: false }), headers: { 'Prefer': 'return=minimal' } }); } catch (e) {}
   return sbFetchUat(`sessions?member_id=eq.${memberId}&is_active=eq.true&last_active=gte.${cutoff}&select=id`);
 }
+
+// checkpoint device_limit_atomic (2026-12-04) — serializes the entire
+// "count active sessions -> write this device's row -> recount -> evict if
+// over limit" sequence per member_id, closing the concurrent-request race
+// Codex found (fullscope_2device, round 2 BLOCKER): two overlapping
+// requests for the same member could each read a stale active-session
+// count before either had written, letting both pass and leaving 3+
+// devices active. This server runs as a single Node.js process (no
+// cluster/worker_threads anywhere in this file; PM2 confirmed fork mode,
+// 1 instance, 2026-12-04) so a plain in-process async queue, keyed by
+// member_id, is sufficient to make this fully atomic -- no new database
+// object, no SQL migration. Different members never block each other.
+function _makeMemberDeviceLock() {
+  const locks = new Map(); // memberId -> tail Promise of the lock queue
+  return function withLock(memberId, fn) {
+    const prior = locks.get(memberId) || Promise.resolve();
+    const settled = prior.then(fn, fn);
+    const tail = settled.then(() => {}, () => {});
+    locks.set(memberId, tail);
+    tail.finally(() => { if (locks.get(memberId) === tail) locks.delete(memberId); });
+    return settled;
+  };
+}
+const withUatMemberDeviceLock = _makeMemberDeviceLock(); // UAT sessions table only -- never shared with Production
 
 // ── UAT ADMIN LOGIN (checkpoint uat_admin_login, 2026-11-10) ─────────────────────────
 // UAT-only admin PIN login, admin pass and admin data door. Reads/writes the UAT DB only,
@@ -1219,11 +1310,25 @@ const _UAT_ADMIN_RULES = {
   },
   sessions: {
     GET: true,
-    PATCH: { filter: [['member_id', 'uuid']], fields: {
-      is_active: v => v === false,
-      locked_until: v => v === null,
-      failed_attempts_today: v => v === 0,
-    } },
+    // checkpoint gap2_admin_device_block (2026-11-30) — PATCH is now 2 alternatives,
+    // same existing pattern access_requests.PATCH below already uses. The first is
+    // the pre-existing member-wide shape (handlePinReset/_mgLogoutDevices/memberBlock),
+    // completely unchanged. The second is new: a per-device block for an approved
+    // member, added alongside it, never replacing it. _uatFilterOk's strict
+    // keys.length === spec.length check (below) means a request naming both
+    // member_id and device_id can never match the first alternative, and a request
+    // naming only member_id can never match the second — mutually exclusive by
+    // construction, not by convention.
+    PATCH: [
+      { filter: [['member_id', 'uuid']], fields: {
+        is_active: v => v === false,
+        locked_until: v => v === null,
+        failed_attempts_today: v => v === 0,
+      } },
+      { filter: [['member_id', 'uuid'], ['device_id', 'safe']], fields: {
+        is_active: v => v === false,
+      } },
+    ],
   },
   access_requests: {
     GET: true,
@@ -1276,6 +1381,25 @@ const _UAT_ADMIN_RULES = {
   feature_flags: {
     GET: q => q.get('key') === 'eq.free_access_requests_enabled',
     PATCH: { filter: [['key', 'free_access_requests_enabled']], fields: { value: _uatIsBool, updated_at: _uatIsIso } },
+  },
+  // checkpoint uat_door3_posts_admin_sb (2026-11-24) — closes the old /uat-sb static-token door
+  // by giving admin_uat.html's posts calls a real rule here instead, same as every other
+  // table above. Fields/values match EVERY real admin_uat.html posts write exactly (compose
+  // trade alert/general/banner, follow-up, unlock-follow-up, delete/deactivate) — no length
+  // cap on content (Codex-found: trade_alert/follow_up content has no existing length limit
+  // anywhere today; an arbitrary cap here could reject a real post that currently works).
+  posts: {
+    GET: true,
+    POST: { filter: [], required: ['content', 'post_type', 'audience', 'allow_sharing', 'is_deleted', 'sent_at'], fields: {
+      content: v => typeof v === 'string' && v.trim().length > 0,
+      post_type: v => v === 'trade_alert' || v === 'general' || v === 'banner' || v === 'follow_up',
+      audience: v => v === 'all' || v === 'paid_only',
+      allow_sharing: _uatIsBool,
+      is_deleted: v => v === false,
+      sent_at: _uatIsIso,
+      parent_id: v => _UAT_UUID_RE.test(v),
+    } },
+    PATCH: { filter: [['id', 'uuid']], fields: { is_deleted: v => v === true } },
   },
 };
 function _uatFilterOk(q, spec) {
@@ -5253,7 +5377,21 @@ const server = http.createServer(async (req, res) => {
         const ru = await ft(`https://raw.githubusercontent.com/${GH_REPO}/main/UAT/trade_unlock_shared.js?t=${Date.now()}`, {}, 15000);
         if (ru.ok) {
           const uCode = await ru.text();
-          if (uCode && uCode.length > 500) fs.writeFileSync(path.join(__dirname, 'trade_unlock_shared.js'), uCode, 'utf8');
+          // checkpoint uat_trade_unlock_require_fix (2026-11-28) — written into shared/, not
+          // flat alongside server.js: that folder carries its own package.json pinning it to
+          // CommonJS, overriding this project's own "type":"module" just for this one file,
+          // so require() below can load it correctly (see that same checkpoint's comment near
+          // createRequire above for why the flat location never actually worked).
+          if (uCode && uCode.length > 500) {
+            fs.mkdirSync(path.join(__dirname, 'shared'), { recursive: true });
+            // Written unconditionally, every run — Codex caught that writing only the helper
+            // file here left shared/ silently dependent on this package.json already existing
+            // from some earlier manual step; if that folder were ever wiped and recreated
+            // (fresh VM, rebuild), this line is what makes it self-sufficient again with no
+            // separate manual step, and no error if it's missing like the old flat-file bug.
+            fs.writeFileSync(path.join(__dirname, 'shared', 'package.json'), '{"type":"commonjs"}', 'utf8');
+            fs.writeFileSync(path.join(__dirname, 'shared', 'trade_unlock_shared.js'), uCode, 'utf8');
+          }
         }
       } catch (eu) { console.error('[http-update] trade_unlock_shared.js fetch failed (non-fatal):', eu.message); }
       _scripMasterTs = 0; _scripMasterAttemptTs = 0;
@@ -6520,9 +6658,11 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
       return;
     }
 
-    if (!UAT_SB_KEY) {
+    // checkpoint uat_phase5_rls_prep (2026-11-24) — this route now depends on the private key
+    // (sbFetchUat/sbHeaders switched above), so this guard checks that key, not the old public one.
+    if (!UAT_SB_SVC_KEY) {
       res.writeHead(503, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'UAT_SUPABASE_KEY not set on server' })); return;
+      res.end(JSON.stringify({ error: 'UAT_SUPABASE_SERVICE_KEY not set on server' })); return;
     }
 
     let rawBody = '';
@@ -6598,28 +6738,38 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
           // Moved BEFORE the pin_hash write (checkpoint pin_reset_device_lock) — this used to
           // run AFTER the PIN was already saved, so a limitReached rejection left the member
           // with no PIN and no way to retry setup. Now nothing is written until every check passes.
-          const allActive = await _uatFreshActiveSessions(memberId); // session_24h
-          if (allActive && allActive.length >= 2) { res.end(JSON.stringify({ success: false, limitReached: true })); return; }
+          // checkpoint device_limit_atomic (2026-12-04) — the whole check->write->recheck
+          // sequence now runs inside withUatMemberDeviceLock, closing the concurrent-request
+          // race (fullscope_2device round 2 BLOCKER). Logic inside is unchanged; only the
+          // res.end()+return calls become a return value the caller acts on afterward.
+          const _setupLimit = await withUatMemberDeviceLock(memberId, async () => {
+            const allActive = await _uatFreshActiveSessions(memberId); // session_24h
+            if (allActive && allActive.length >= 2) return { ok: false, reason: 'limitReached' };
 
-          const newHash = bcrypt.hashSync(pin, 10);
-          // Atomic conditional write — exactly one caller can ever win this transition.
-          // A 0-row response means pin_hash was already non-null (lost the race, or
-          // nothing to set) — checkpoint pin_hash_setup_identity's agreed mitigation.
-          const written = await sbFetchUat(`members?id=eq.${memberId}&pin_hash=is.null`, { method: 'PATCH', body: JSON.stringify({ pin_hash: newHash }) });
-          if (!written || !written.length) { res.end(JSON.stringify({ success: false, alreadySet: true })); return; }
-          // Reactivate a pre-existing (e.g. previously-locked, is_active:false) row for this
-          // exact device instead of inserting a second one for the same (member,device) pair.
-          const priorRow = await sbFetchUat(`sessions?member_id=eq.${memberId}&device_id=eq.${deviceId}&select=id`);
-          if (priorRow && priorRow.length) {
-            await sbFetchUat(`sessions?id=eq.${priorRow[0].id}`, { method: 'PATCH', body: JSON.stringify({ is_active: true, last_active: nowIso, failed_attempts_today: 0, locked_until: null }) });
-          } else {
-            await sbFetchUat('sessions', { method: 'POST', body: JSON.stringify({ member_id: memberId, device_id: deviceId, device_type: deviceType, device_name: 'Unknown', is_active: true, last_active: nowIso }) });
-          }
-          const recheck = await _uatFreshActiveSessions(memberId); // session_24h
-          if (recheck && recheck.length > 2) {
-            await sbFetchUat(`sessions?member_id=eq.${memberId}&device_id=eq.${deviceId}&is_active=eq.true`, { method: 'PATCH', body: JSON.stringify({ is_active: false }), headers: { 'Prefer': 'return=minimal' } });
-            res.end(JSON.stringify({ success: false, limitReached: true })); return;
-          }
+            const newHash = bcrypt.hashSync(pin, 10);
+            // Atomic conditional write — exactly one caller can ever win this transition.
+            // A 0-row response means pin_hash was already non-null (lost the race, or
+            // nothing to set) — checkpoint pin_hash_setup_identity's agreed mitigation.
+            const written = await sbFetchUat(`members?id=eq.${memberId}&pin_hash=is.null`, { method: 'PATCH', body: JSON.stringify({ pin_hash: newHash }) });
+            if (!written || !written.length) return { ok: false, reason: 'alreadySet' };
+            // Reactivate a pre-existing (e.g. previously-locked, is_active:false) row for this
+            // exact device instead of inserting a second one for the same (member,device) pair.
+            const priorRow = await sbFetchUat(`sessions?member_id=eq.${memberId}&device_id=eq.${deviceId}&select=id`);
+            if (priorRow && priorRow.length) {
+              await sbFetchUat(`sessions?id=eq.${priorRow[0].id}`, { method: 'PATCH', body: JSON.stringify({ is_active: true, last_active: nowIso, failed_attempts_today: 0, locked_until: null }) });
+            } else {
+              await sbFetchUat('sessions', { method: 'POST', body: JSON.stringify({ member_id: memberId, device_id: deviceId, device_type: deviceType, device_name: 'Unknown', is_active: true, last_active: nowIso }) });
+            }
+            // Defensive second check — the lock already prevents the race; this stays as a
+            // safety net (e.g. if `_uatFreshActiveSessions`'s own "fresh" definition changes).
+            const recheck = await _uatFreshActiveSessions(memberId); // session_24h
+            if (recheck && recheck.length > 2) {
+              await sbFetchUat(`sessions?member_id=eq.${memberId}&device_id=eq.${deviceId}&is_active=eq.true`, { method: 'PATCH', body: JSON.stringify({ is_active: false }), headers: { 'Prefer': 'return=minimal' } });
+              return { ok: false, reason: 'limitReached' };
+            }
+            return { ok: true };
+          });
+          if (!_setupLimit.ok) { res.end(JSON.stringify({ success: false, [_setupLimit.reason]: true })); return; }
           // checkpoint pin_reset_device_lock (2026-10-29) — mirrors /uat-verify-pin's own
           // login_success write (same fire-and-forget best-effort pattern, not a hard
           // guarantee — Codex-noted), so a first-time setup is USUALLY recognized as "this
@@ -6668,21 +6818,28 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
             await sbFetchUat(`sessions?id=eq.${registeredRow.id}`, { method: 'PATCH', body: JSON.stringify({ last_active: nowIso, failed_attempts_today: 0, locked_until: null }) });
             _uatFreshActiveSessions(memberId).catch(() => {}); // session_24h: also tidy this member's old rows (this device was just refreshed)
           } else {
-            const allActive = await _uatFreshActiveSessions(memberId); // session_24h
-            if (allActive && allActive.length >= 2) { res.end(JSON.stringify({ success: false, limitReached: true })); return; }
-            // registeredRow here, if present, is a dead (is_active:false) row for this exact
-            // device — e.g. one that was previously locked as an unregistered device and has
-            // now proven it knows the PIN. Reactivate it rather than inserting a duplicate.
-            if (registeredRow) {
-              await sbFetchUat(`sessions?id=eq.${registeredRow.id}`, { method: 'PATCH', body: JSON.stringify({ is_active: true, last_active: nowIso, failed_attempts_today: 0, locked_until: null }) });
-            } else {
-              await sbFetchUat('sessions', { method: 'POST', body: JSON.stringify({ member_id: memberId, device_id: deviceId, device_type: deviceType, device_name: 'Unknown', is_active: true, last_active: nowIso }) });
-            }
-            const recheck = await _uatFreshActiveSessions(memberId); // session_24h
-            if (recheck && recheck.length > 2) {
-              await sbFetchUat(`sessions?member_id=eq.${memberId}&device_id=eq.${deviceId}&is_active=eq.true`, { method: 'PATCH', body: JSON.stringify({ is_active: false }), headers: { 'Prefer': 'return=minimal' } });
-              res.end(JSON.stringify({ success: false, limitReached: true })); return;
-            }
+            // checkpoint device_limit_atomic (2026-12-04) — same lock as /uat-setup-pin above;
+            // shared per-member queue, since both routes can register a new device for the
+            // same member. Logic inside is unchanged.
+            const _verifyLimit = await withUatMemberDeviceLock(memberId, async () => {
+              const allActive = await _uatFreshActiveSessions(memberId); // session_24h
+              if (allActive && allActive.length >= 2) return { ok: false };
+              // registeredRow here, if present, is a dead (is_active:false) row for this exact
+              // device — e.g. one that was previously locked as an unregistered device and has
+              // now proven it knows the PIN. Reactivate it rather than inserting a duplicate.
+              if (registeredRow) {
+                await sbFetchUat(`sessions?id=eq.${registeredRow.id}`, { method: 'PATCH', body: JSON.stringify({ is_active: true, last_active: nowIso, failed_attempts_today: 0, locked_until: null }) });
+              } else {
+                await sbFetchUat('sessions', { method: 'POST', body: JSON.stringify({ member_id: memberId, device_id: deviceId, device_type: deviceType, device_name: 'Unknown', is_active: true, last_active: nowIso }) });
+              }
+              const recheck = await _uatFreshActiveSessions(memberId); // session_24h
+              if (recheck && recheck.length > 2) {
+                await sbFetchUat(`sessions?member_id=eq.${memberId}&device_id=eq.${deviceId}&is_active=eq.true`, { method: 'PATCH', body: JSON.stringify({ is_active: false }), headers: { 'Prefer': 'return=minimal' } });
+                return { ok: false };
+              }
+              return { ok: true };
+            });
+            if (!_verifyLimit.ok) { res.end(JSON.stringify({ success: false, limitReached: true })); return; }
           }
           sbFetchUat('audit_log', { method: 'POST', body: JSON.stringify({ event_type: 'login_success', member_id: memberId, device_id: deviceId, device_type: deviceType, event_data: { tier: member.tier } }) }).catch(() => {});
           // checkpoint stage1_posts_gatekeeper (2026-10-25) — issue a real login-proof,
@@ -6806,9 +6963,11 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
       res.end(JSON.stringify({ error: 'Too many requests. Please wait a few minutes.' }));
       return;
     }
-    if (!UAT_SB_KEY) {
+    // checkpoint uat_phase5_rls_prep (2026-11-24) — this route now depends on the private key
+    // (sbFetchUat/sbHeaders switched above), so this guard checks that key, not the old public one.
+    if (!UAT_SB_SVC_KEY) {
       res.writeHead(503, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'UAT_SUPABASE_KEY not set on server' })); return;
+      res.end(JSON.stringify({ error: 'UAT_SUPABASE_SERVICE_KEY not set on server' })); return;
     }
     let p4Body = '';
     req.on('data', c => { p4Body += c; if (p4Body.length > 8192) req.destroy(); });
@@ -6822,18 +6981,20 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
           const mobileIn = String(parsed.mobile || '');
           const memberIdIn = String(parsed.member_id || '');
           if (!mobileIn && !memberIdIn) { res.end(JSON.stringify({ exists: false })); return; }
+          // checkpoint uat_phase5_door1 (2026-11-24) — tour_completed added (read-only field,
+          // no sensitivity) so init()'s one-time-tour check can move off its raw sbFetch call too.
           let q;
           if (memberIdIn) {
             if (!_UAT_UUID_RE.test(memberIdIn)) { res.end(JSON.stringify({ exists: false })); return; }
-            q = `members?id=eq.${memberIdIn}&select=id,mobile,status,tier,is_admin,pin_hash,free_access,free_access_blocked`;
+            q = `members?id=eq.${memberIdIn}&select=id,mobile,status,tier,is_admin,pin_hash,free_access,free_access_blocked,tour_completed`;
           } else {
             if (!/^\+91\d{10}$/.test(mobileIn)) { res.end(JSON.stringify({ exists: false })); return; }
-            q = `members?mobile=eq.${encodeURIComponent(mobileIn)}&select=id,mobile,status,tier,is_admin,pin_hash,free_access,free_access_blocked`;
+            q = `members?mobile=eq.${encodeURIComponent(mobileIn)}&select=id,mobile,status,tier,is_admin,pin_hash,free_access,free_access_blocked,tour_completed`;
           }
           const members = await sbFetchUat(q);
           if (!Array.isArray(members) || !members.length) { res.end(JSON.stringify({ exists: false })); return; }
           const m = members[0];
-          res.end(JSON.stringify({ exists: true, id: m.id, mobile: m.mobile, status: m.status, tier: m.tier, is_admin: m.is_admin, pin_hash: !!m.pin_hash, free_access: m.free_access, free_access_blocked: m.free_access_blocked }));
+          res.end(JSON.stringify({ exists: true, id: m.id, mobile: m.mobile, status: m.status, tier: m.tier, is_admin: m.is_admin, pin_hash: !!m.pin_hash, free_access: m.free_access, free_access_blocked: m.free_access_blocked, tour_completed: !!m.tour_completed }));
           return;
         }
 
@@ -6867,7 +7028,21 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
           if (!Array.isArray(rows)) { res.end(JSON.stringify({ exists: false, error: true })); return; }
           if (!rows.length) { res.end(JSON.stringify({ exists: false })); return; }
           const r = rows[0];
-          res.end(JSON.stringify({ exists: true, status: r.status, block_reason: r.block_reason, last_rejected_at: r.last_rejected_at, reviewed_at: r.reviewed_at, name: r.name }));
+          // checkpoint uat_phase5_door1 (2026-11-24) — separate, narrow query (device_id only,
+          // every request row, not just the latest) so _faSetupDeviceCheck/_setupDeviceCheck can
+          // move off their raw sbFetch call. Deliberately does NOT touch the status query above
+          // (still limit=1, still its original field list) — Codex's explicit guidance, plan
+          // review 2026-11-24. A failure here never blocks the status answer (status/block_reason
+          // etc. still return normally) — but the device-check callers must fail CLOSED on a
+          // lookup error exactly like their old raw call did, so a failure here is reported via
+          // its own device_ids_error flag, distinct from the status query's own error flag above.
+          let deviceIds = [], deviceIdsError = false;
+          try {
+            const devRows = await sbFetchUat(`access_requests?member_id=eq.${memberId}&select=device_id`);
+            if (Array.isArray(devRows)) deviceIds = devRows.map(d => d.device_id).filter(Boolean);
+            else deviceIdsError = true;
+          } catch (e) { deviceIdsError = true; }
+          res.end(JSON.stringify({ exists: true, status: r.status, block_reason: r.block_reason, last_rejected_at: r.last_rejected_at, reviewed_at: r.reviewed_at, name: r.name, device_ids: deviceIds, device_ids_error: deviceIdsError }));
           return;
         }
 
@@ -6941,6 +7116,24 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
           const memberId = String(parsed.member_id || '');
           const deviceId = String(parsed.device_id || '');
           if (!_UAT_UUID_RE.test(memberId) || !deviceId) { res.end(JSON.stringify({ success: false })); return; }
+          // checkpoint gap3_active_lockout_check (2026-12-01) — reuses /uat-lock-status's
+          // own session-lookup query and locked-check expression verbatim (server.js
+          // ~6970-6973). Fails CLOSED: a non-array response, an empty result, or a
+          // missing/expired/invalid locked_until all reject the request — never silently
+          // proceeds. Computes _isLocked the same way /uat-lock-status does and negates
+          // the boolean itself (not a hand-written inverse comparison) — a naive
+          // `<= new Date()` negation is NOT the correct negation of `> new Date()` once an
+          // invalid (non-empty) locked_until is possible, since every comparison against
+          // an invalid Date is false in JS, `<=` included (Codex pre-implementation review
+          // round 1 found this exact bug in an earlier draft; fixed here by construction).
+          // Does not prove device possession — the admin's own approval step on the
+          // resulting queue entry remains the real control; this only narrows who can
+          // generate an entry to a device with a genuine, currently-active lockout.
+          const _lockRows = await sbFetchUat(`sessions?member_id=eq.${memberId}&device_id=eq.${encodeURIComponent(deviceId)}&select=locked_until`);
+          if (!Array.isArray(_lockRows) || !_lockRows.length) { res.end(JSON.stringify({ success: false })); return; }
+          const _lockedUntil = _lockRows[0].locked_until;
+          const _isLocked = !!(_lockedUntil && new Date(_lockedUntil) > new Date());
+          if (!_isLocked) { res.end(JSON.stringify({ success: false })); return; }
           const deviceType = String(parsed.device_type || '') === 'mobile' ? 'mobile' : 'desktop';
           const eventData = (parsed.event_data && typeof parsed.event_data === 'object' && !Array.isArray(parsed.event_data)) ? parsed.event_data : {};
           const written = await sbFetchUat('audit_log', { method: 'POST', body: JSON.stringify({ event_type: eventType, member_id: memberId, device_id: deviceId, device_type: deviceType, event_data: eventData }) });
@@ -7003,9 +7196,11 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
   }
   if (req.method === 'POST' && urlPath === '/uat-member-sb') {
     res.setHeader('Access-Control-Allow-Origin', '*');
-    if (!UAT_SB_KEY) {
+    // checkpoint uat_phase5_rls_prep (2026-11-24) — this route now depends on the private key
+    // (sbFetchUat/sbHeaders switched above), so this guard checks that key, not the old public one.
+    if (!UAT_SB_SVC_KEY) {
       res.writeHead(503, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'UAT_SUPABASE_KEY not set on server' })); return;
+      res.end(JSON.stringify({ error: 'UAT_SUPABASE_SERVICE_KEY not set on server' })); return;
     }
     let mBody = '';
     req.on('data', c => mBody += c);
@@ -7026,7 +7221,10 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
         // Only a safe, fixed Prefer value is ever honoured from the client; everything else
         // about the upstream request is built by the server itself below.
         const prefer = (xh && (xh.Prefer === 'return=minimal')) ? 'return=minimal' : 'return=representation';
-        const sbHeaders = { 'apikey': UAT_SB_KEY, 'Authorization': `Bearer ${UAT_SB_KEY}`, 'Content-Type': 'application/json', 'Prefer': prefer };
+        // checkpoint uat_phase5_rls_prep (2026-11-24) — same reasoning as sbFetchUat() above:
+        // switched to the private UAT_SB_SVC_KEY; confirmed no behavior change today since the
+        // tables this door touches are currently wide open to the public key anyway.
+        const sbHeaders = { 'apikey': UAT_SB_SVC_KEY, 'Authorization': `Bearer ${UAT_SB_SVC_KEY}`, 'Content-Type': 'application/json', 'Prefer': prefer };
 
         if (table === 'posts') {
           if (!['GET', 'POST', 'PATCH'].includes(m)) {
@@ -7037,7 +7235,7 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
           }
           const sbRes = await fetch(`${UAT_SB_URL}/rest/v1/${path}`, { method: m, headers: sbHeaders, ...(reqBody ? { body: reqBody } : {}) });
           const text = await sbRes.text();
-          if (!sbRes.ok || m !== 'GET' || _memberIsUnlockedViewer(entry)) {
+          if (!sbRes.ok || m !== 'GET' || await _memberIsUnlockedViewer(entry)) {
             res.writeHead(sbRes.ok ? 200 : sbRes.status, { 'Content-Type': 'application/json' });
             res.end(text || '[]');
             return;
@@ -7087,8 +7285,37 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
         const finalBody = _uatmBuildWriteBody(table, cand === true ? null : cand, entry, reqBody);
         if (!finalBody) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return; }
         const finalPath = m === 'PATCH' ? path : table; // PATCH keeps its filter query string; POST has none
-        const sbRes = await fetch(`${UAT_SB_URL}/rest/v1/${finalPath}`, { method: m, headers: sbHeaders, body: finalBody });
+        // checkpoint gap1_member_token_revocation (2026-11-29, Codex post-review fix) — every
+        // real client call site for this candidate pair sends Prefer: return=minimal
+        // (uat.html's logout()/removeDevice()/auto-logout variants all do, confirmed by
+        // direct grep), which would make Supabase return no row at all, leaving the revoke
+        // hook below with nothing to read and silently never firing. The revoke hook needs
+        // the updated row's device_id regardless of what the client asked for; neither
+        // affected client call site ever reads this PATCH's response body (confirmed by
+        // direct reading of uat.html — logout()/removeDevice()/the auto-logout variants all
+        // discard the result), so asking Supabase for more than the client requested here has
+        // no client-visible effect. Scoped to exactly this table+candidate pair — every other
+        // write on this route still honours the client's own Prefer value unchanged.
+        const _gap1NeedsRow = table === 'sessions' && (cand === 'remove_device' || cand === 'logout_or_heartbeat');
+        const _writeHeaders = _gap1NeedsRow ? { ...sbHeaders, Prefer: 'return=representation' } : sbHeaders;
+        const sbRes = await fetch(`${UAT_SB_URL}/rest/v1/${finalPath}`, { method: m, headers: _writeHeaders, body: finalBody });
         const text = await sbRes.text();
+        // logout/remote-removal must revoke the affected device's token immediately, not just
+        // flip the DB row. Keyed on the device_id Supabase's own response confirms was
+        // actually updated (never on the request's claimed device_id or on sbRes.ok alone,
+        // which is also true for a zero-row match) — see
+        // t2s_review/packages/priorityb_gap1_devicematch_pre_20261129.md for why. Heartbeat
+        // (finalBody is the last_active shape) never reaches this branch.
+        if (sbRes.ok && table === 'sessions' &&
+            (cand === 'remove_device' ||
+             (cand === 'logout_or_heartbeat' && finalBody === JSON.stringify({ is_active: false })))) {
+          try {
+            const _revokedRows = JSON.parse(text);
+            if (Array.isArray(_revokedRows) && _revokedRows.length && typeof _revokedRows[0].device_id === 'string') {
+              _revokeMemberDeviceToken(_revokedRows[0].device_id);
+            }
+          } catch (e) { /* malformed/empty response — nothing confirmed updated, revoke nothing */ }
+        }
         res.writeHead(sbRes.ok ? 200 : sbRes.status, { 'Content-Type': 'application/json' });
         res.end(text || '[]');
       } catch (e) {
@@ -7247,6 +7474,24 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
           ...((m === 'POST' || m === 'PATCH') && reqBody ? { body: reqBody } : {})
         });
         const text = await sbRes.text();
+        // checkpoint gap2_admin_device_block (2026-11-30) — admin per-device block
+        // must revoke that device's live token immediately, same as Gap 1 does for
+        // member-initiated logout/removal. q.get('device_id') !== null reliably
+        // identifies this as the new, device-scoped sessions.PATCH alternative
+        // above (mutually exclusive with the pre-existing member-wide one by
+        // _uatFilterOk's own strict key-count check) without needing to track which
+        // rule candidate matched through the generic loop above, which is left
+        // untouched. Reuses Gap 1's own _revokeMemberDeviceToken helper — no new
+        // revocation logic. Keyed on the device_id Supabase's own response confirms
+        // was actually updated, never on sbRes.ok alone.
+        if (sbRes.ok && table === 'sessions' && m === 'PATCH' && q.get('device_id') !== null) {
+          try {
+            const _rows = JSON.parse(text);
+            if (Array.isArray(_rows) && _rows.length && typeof _rows[0].device_id === 'string') {
+              _revokeMemberDeviceToken(_rows[0].device_id);
+            }
+          } catch (e) { /* malformed/empty response — nothing confirmed updated, revoke nothing */ }
+        }
         let out = text || '[]';
         if (sbRes.ok && text) { try { out = JSON.stringify(_uatRedactHashes(JSON.parse(text))); } catch {} }
         res.writeHead(sbRes.ok ? 200 : sbRes.status, { 'Content-Type': 'application/json' });
@@ -7259,48 +7504,13 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
     return;
   }
 
-  // ── UAT SUPABASE PROXY — POST /uat-sb ────────────────────────────────────────
-  if (req.method === 'OPTIONS' && urlPath === '/uat-sb') {
-    res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type,x-t2s-uat' });
-    res.end(); return;
-  }
-  if (req.method === 'POST' && urlPath === '/uat-sb') {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    const sec = req.headers['x-t2s-uat'];
-    if (!sec || sec !== UAT_PROXY_SEC) {
-      res.writeHead(401, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'Unauthorized' })); return;
-    }
-    if (!UAT_SB_KEY) {
-      res.writeHead(503, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify({ error: 'UAT_SUPABASE_KEY not set on server' })); return;
-    }
-    let body = '';
-    req.on('data', c => body += c);
-    req.on('end', async () => {
-      try {
-        const { path, method = 'GET', body: reqBody = null, headers: xh = {} } = JSON.parse(body || '{}');
-        if (!path) { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'path required' })); return; }
-        if (!_sbProxyAllowed(UAT_SB_RULES, path, method) || _sbProxyBlocksSensitiveFields(path, method, reqBody)) {
-          res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return;
-        }
-        const fwdHeaders = { 'apikey': UAT_SB_KEY, 'Authorization': `Bearer ${UAT_SB_KEY}`, 'Content-Type': 'application/json', 'Prefer': 'return=representation', ...xh };
-        const sbRes = await fetch(`${UAT_SB_URL}/rest/v1/${path}`, { method, headers: fwdHeaders, ...(reqBody ? { body: reqBody } : {}) });
-        const text = await sbRes.text();
-        // checkpoint uat_admin_login (2026-11-10) — strip pin_hash/admin_pin_hash from every
-        // reply (reads AND write echoes), so the new admin_pin_hash column can never leak
-        // through this page-visible-password door. admin_uat.html never reads either field.
-        let uatOut = text || '[]';
-        if (sbRes.ok && text) { try { uatOut = JSON.stringify(_uatRedactHashes(JSON.parse(text))); } catch {} }
-        res.writeHead(sbRes.ok ? 200 : sbRes.status, { 'Content-Type': 'application/json' });
-        res.end(uatOut);
-      } catch (e) {
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: e.message }));
-      }
-    });
-    return;
-  }
+  // checkpoint uat_door3_posts_admin_sb (2026-11-24) — the old /uat-sb static-token door
+  // (UAT_PROXY_SEC/UAT_SB_RULES) has been removed entirely. admin_uat.html's posts calls now
+  // go through /uat-admin-sb like every other table, with a real admin pass check and the
+  // new posts rule in _UAT_ADMIN_RULES above. Nothing else ever called /uat-sb (confirmed via
+  // Codex-assisted grep across all 4 client files). Rollback: restore this block, UAT_SB_RULES,
+  // and the UAT_PROXY_SEC constant from server_release_20261122.js; restore UAT_TOKEN and the
+  // ternary in admin_uat.html's sbFetch().
 
   // ── PROD SUPABASE PROXY — POST /prod-sb ────────────────────────────────────────
   if (req.method === 'OPTIONS' && urlPath === '/prod-sb') {
