@@ -319,14 +319,24 @@ function onTypeChange(type){
 function browseFree(){localStorage.setItem('t2s_mode','free');['t2s_member_id','t2s_mobile','t2s_last_login'].forEach(k=>localStorage.removeItem(k));window.location.href=MAIN_APP_URL;}
 function switchAccount(){['t2s_member_id','t2s_mobile','t2s_last_login','t2s_mode','t2s_lock_until'].forEach(k=>localStorage.removeItem(k));currentMember=null;currentMobile='';pinBuffer='';updateDots('');document.getElementById('pin-err').textContent='';document.getElementById('pin-lock').style.display='none';showScreen('screen-mobile');}
 
+// checkpoint wp3_priority_a (2026-11-29 revision) — now calls the narrow /check-lock route
+// instead of a raw `sessions?member_id=...&device_id=...` GET through /prod-sb. That raw query
+// is blocked for non-admin callers as of this revision (review item 2); the only data this
+// still needs (one timestamp, for the exact device/member the caller already has in
+// localStorage) is served by the dedicated route instead.
 async function checkLock(){
   const loc=localStorage.getItem('t2s_lock_until');
   if(loc&&new Date()<new Date(loc)){const m=Math.ceil((new Date(loc)-new Date())/60000);document.getElementById('pin-lock').style.display='block';document.getElementById('pin-lock').textContent=`Account locked. Try again in ${m} minute${m>1?'s':''}.`;return true;}
-  try{const mid=localStorage.getItem('t2s_member_id');if(mid){const s=await sbFetch(`sessions?member_id=eq.${mid}&device_id=eq.${getDeviceId()}&select=locked_until`,{method:'GET',headers:{'Accept':'application/json'}});if(s&&s.length>0&&s[0].locked_until){const sl=new Date(s[0].locked_until);if(new Date()<sl){const m=Math.ceil((sl-new Date())/60000);localStorage.setItem('t2s_lock_until',sl.toISOString());document.getElementById('pin-lock').style.display='block';document.getElementById('pin-lock').textContent=`Account locked. Try again in ${m} minute${m>1?'s':''}.`;document.getElementById('request-unlock-btn').style.display='inline-block';return true;}}}}catch(e){}
+  try{const mid=localStorage.getItem('t2s_member_id');if(mid){const res=await fetch(_PROD_PROXY.replace('/prod-sb','/check-lock'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({member_id:mid,device_id:getDeviceId()})});const d=await res.json();if(d.locked&&d.locked_until){const sl=new Date(d.locked_until);const m=Math.ceil((sl-new Date())/60000);localStorage.setItem('t2s_lock_until',sl.toISOString());document.getElementById('pin-lock').style.display='block';document.getElementById('pin-lock').textContent=`Account locked. Try again in ${m} minute${m>1?'s':''}.`;document.getElementById('request-unlock-btn').style.display='inline-block';return true;}}}catch(e){}
   localStorage.removeItem('t2s_lock_until');return false;
 }
 function installPinKeyboardBlock(){document.addEventListener('keydown',function(e){const pv=!document.getElementById('screen-pin').classList.contains('hidden');const sv=!document.getElementById('screen-setup').classList.contains('hidden');if(pv||sv){if(!['Tab','Escape'].includes(e.key))e.preventDefault();}});}
 function onMobileKey(e){if(e.key==='Enter')checkMobile();}
+// checkpoint wp3_priority_a (2026-11-29 revision) — now calls the narrow /check-mobile route
+// instead of raw `members?mobile=eq...` and `sessions?member_id=eq...` GETs through /prod-sb
+// (both now admin-only — review item 2). Returns only {exists, memberId, disabled, hasPin} —
+// never a raw row, never another member's data. crossDeviceSessionId is no longer needed:
+// /verify-pin resolves the cross-device fallback itself, server-side.
 async function checkMobile(){
   const inp=document.getElementById('mobile-input').value.trim();
   const errEl=document.getElementById('mobile-err');errEl.classList.remove('show');
@@ -334,43 +344,44 @@ async function checkMobile(){
   showLoading(true);document.getElementById('mobile-btn').disabled=true;
   try{
     const mobile='+91'+inp;
-    const members=await sbFetch(`members?mobile=eq.${encodeURIComponent(mobile)}`,{method:'GET',headers:{'Accept':'application/json'}});
-    if(!members||members.length===0){errEl.textContent='This number is not registered. Contact @tusharview on Telegram to join.';errEl.classList.add('show');showLoading(false);document.getElementById('mobile-btn').disabled=false;return;}
-    const member=members[0];
-    if(member.status==='disabled'){errEl.textContent='Your account is suspended. Contact @tusharview on Telegram.';errEl.classList.add('show');showLoading(false);document.getElementById('mobile-btn').disabled=false;return;}
-    currentMobile=mobile;currentMember=member;localStorage.setItem('t2s_mobile',inp);localStorage.setItem('t2s_member_id',member.id);showLoading(false);
-    let sessions=await sbFetch(`sessions?member_id=eq.${member.id}&device_id=eq.${getDeviceId()}&is_active=eq.true`,{method:'GET',headers:{'Accept':'application/json'}});
-    if(!sessions||sessions.length===0||!sessions[0].pin_hash){const any=await sbFetch(`sessions?member_id=eq.${member.id}&is_active=eq.true&order=last_active.desc&limit=1`,{method:'GET',headers:{'Accept':'application/json'}});if(any&&any.length>0&&any[0].pin_hash){sessions=any;crossDeviceSessionId=any[0].id;}}else{crossDeviceSessionId=null;}
-    if(sessions&&sessions.length>0&&sessions[0].pin_hash){if(await checkLock()){showScreen('screen-pin');return;}showScreen('screen-pin');}else{showScreen('screen-setup');}
+    const res=await fetch(_PROD_PROXY.replace('/prod-sb','/check-mobile'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mobile,device_id:getDeviceId()})});
+    const d=await res.json();
+    if(!d.exists){errEl.textContent='This number is not registered. Contact @tusharview on Telegram to join.';errEl.classList.add('show');showLoading(false);document.getElementById('mobile-btn').disabled=false;return;}
+    if(d.disabled){errEl.textContent='Your account is suspended. Contact @tusharview on Telegram.';errEl.classList.add('show');showLoading(false);document.getElementById('mobile-btn').disabled=false;return;}
+    currentMobile=mobile;currentMember={id:d.memberId};localStorage.setItem('t2s_mobile',inp);localStorage.setItem('t2s_member_id',d.memberId);showLoading(false);
+    crossDeviceSessionId=null;
+    if(d.hasPin){if(await checkLock()){showScreen('screen-pin');return;}showScreen('screen-pin');}else{showScreen('screen-setup');}
   }catch(e){errEl.textContent='Unable to verify. Check your connection and try again.';errEl.classList.add('show');showLoading(false);document.getElementById('mobile-btn').disabled=false;}
 }
 
 function updateDots(buf,pfx='d'){for(let i=0;i<4;i++){const d=document.getElementById(`${pfx}${i}`);if(!d)return;d.classList.toggle('filled',i<buf.length);d.classList.remove('error','shake');}}
 function pinKey(k){if(pinBuffer.length>=4)return;const lk=localStorage.getItem('t2s_lock_until');if(lk&&new Date()<new Date(lk))return;pinBuffer+=k;updateDots(pinBuffer);if(pinBuffer.length===4)setTimeout(verifyPin,120);}
 function pinDel(){pinBuffer=pinBuffer.slice(0,-1);updateDots(pinBuffer);document.getElementById('pin-err').textContent='';}
+// checkpoint wp3_priority_a (2026-11-28, isolated candidate) — PIN compare moved server-side.
+// Previously this function fetched session.pin_hash directly and compared it client-side to a
+// locally-computed SHA256 hash (the exposure this change closes — see
+// TRADE2SPEND_WP3_SECURITY_REPORT.md section 0). Now calls the new POST /verify-pin route,
+// which never returns the hash itself, only success/failure + a session token on success.
 async function verifyPin(){
   if(!currentMember)return;showLoading(true);
   try{
-    const hash=await hashPin(pinBuffer);const did=getDeviceId();
-    let sessions;
-    if(crossDeviceSessionId){sessions=await sbFetch(`sessions?id=eq.${crossDeviceSessionId}&is_active=eq.true`,{method:'GET',headers:{'Accept':'application/json'}});}
-    else{sessions=await sbFetch(`sessions?member_id=eq.${currentMember.id}&device_id=eq.${did}&is_active=eq.true`,{method:'GET',headers:{'Accept':'application/json'}});}
-    if(!sessions||sessions.length===0){showLoading(false);document.getElementById('pin-err').textContent='Session not found. Please start over.';setTimeout(()=>{localStorage.clear();location.reload();},2000);return;}
-    const session=sessions[0];
-    const members=await sbFetch(`members?id=eq.${currentMember.id}&status=eq.enabled`,{method:'GET',headers:{'Accept':'application/json'}});
-    if(!members||members.length===0){showLoading(false);document.getElementById('pin-err').textContent='Account suspended. Contact @tusharview.';setTimeout(()=>{localStorage.clear();location.reload();},2500);return;}
-    if(session.pin_hash===hash){
+    const did=getDeviceId();
+    const res=await fetch(_PROD_PROXY.replace('/prod-sb','/verify-pin'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({member_id:currentMember.id,device_id:did,pin:pinBuffer})});
+    const d=await res.json();
+    if(d.success){
       failedAttempts=0;localStorage.removeItem('t2s_lock_until');localStorage.setItem('t2s_last_login',Date.now().toString());localStorage.setItem('t2s_mode','paid');
-      if(crossDeviceSessionId){try{await sbFetch('sessions',{method:'POST',body:JSON.stringify({member_id:currentMember.id,device_id:did,device_type:/Mobi|Android/i.test(navigator.userAgent)?'mobile':'desktop',device_name:navigator.platform||'Unknown',pin_hash:session.pin_hash,is_active:true,last_active:new Date().toISOString()}),headers:{'Accept':'application/json'}});}catch(e){}crossDeviceSessionId=null;}
-      else{await sbFetch(`sessions?id=eq.${session.id}`,{method:'PATCH',body:JSON.stringify({last_active:new Date().toISOString(),failed_attempts_today:0,locked_until:null}),headers:{'Accept':'application/json'}});}
+      if(d.sessionToken)localStorage.setItem('t2s_member_token',d.sessionToken);
       showLoading(false);window.location.href=MAIN_APP_URL;
+    }else if(d.disabled){
+      showLoading(false);document.getElementById('pin-err').textContent='Account suspended. Contact @tusharview.';setTimeout(()=>{localStorage.clear();location.reload();},2500);
+    }else if(d.locked){
+      showLoading(false);pinBuffer='';updateDots('');localStorage.setItem('t2s_lock_until',d.locked_until);document.getElementById('pin-err').textContent='';document.getElementById('pin-lock').style.display='block';const m=Math.max(1,Math.ceil((new Date(d.locked_until)-new Date())/60000));document.getElementById('pin-lock').textContent=`Too many attempts. Locked for ${m} minute${m>1?'s':''}.`;document.getElementById('request-unlock-btn').style.display='inline-block';
     }else{
-      showLoading(false);failedAttempts++;pinBuffer='';
-      for(let i=0;i<4;i++){const d=document.getElementById(`d${i}`);d.classList.add('error','shake');}
+      showLoading(false);pinBuffer='';
+      for(let i=0;i<4;i++){const dd=document.getElementById(`d${i}`);dd.classList.add('error','shake');}
       setTimeout(()=>updateDots(''),500);
-      const rem=MAX_ATTEMPTS-failedAttempts;
-      if(rem<=0){const lu=new Date(Date.now()+LOCK_MINUTES*60000).toISOString();localStorage.setItem('t2s_lock_until',lu);document.getElementById('pin-err').textContent='';document.getElementById('pin-lock').style.display='block';document.getElementById('pin-lock').textContent=`Too many attempts. Locked for ${LOCK_MINUTES} minutes.`;document.getElementById('request-unlock-btn').style.display='inline-block';try{await sbFetch(`sessions?member_id=eq.${currentMember.id}&device_id=eq.${getDeviceId()}`,{method:'PATCH',body:JSON.stringify({locked_until:lu,failed_attempts_today:failedAttempts}),headers:{'Accept':'application/json'}});}catch(e){}}
-      else{document.getElementById('pin-err').textContent=`Incorrect PIN. ${rem} attempt${rem>1?'s':''} remaining.`;try{await sbFetch(`sessions?member_id=eq.${currentMember.id}&device_id=eq.${getDeviceId()}`,{method:'PATCH',body:JSON.stringify({failed_attempts_today:failedAttempts}),headers:{'Accept':'application/json'}});}catch(e){}}
+      const rem=(typeof d.attemptsRemaining==='number')?d.attemptsRemaining:(MAX_ATTEMPTS-1);
+      document.getElementById('pin-err').textContent=rem>0?`Incorrect PIN. ${rem} attempt${rem>1?'s':''} remaining.`:'Incorrect PIN.';
     }
   }catch(e){showLoading(false);pinBuffer='';updateDots('');document.getElementById('pin-err').textContent='Verification failed. Check connection.';}
 }
@@ -386,8 +397,14 @@ async function processSetupPin(){
     if(setupBuffer!==setupFirstPin){document.getElementById('setup-err').textContent='PINs do not match. Start over.';for(let i=0;i<4;i++)document.getElementById(`sd${i}`).classList.add('error','shake');setTimeout(()=>{setupBuffer='';setupFirstPin='';setupStep=1;updateDots('','sd');document.getElementById('setup-step-label').textContent='Step 1 of 2 — Create PIN';document.getElementById('setup-pin-label').textContent='CHOOSE YOUR PIN';},600);return;}
     showLoading(true);
     try{
-      const hash=await hashPin(setupBuffer);const did=getDeviceId();
-      await sbFetch('sessions',{method:'POST',body:JSON.stringify({member_id:currentMember.id,device_id:did,device_type:/Mobi|Android/i.test(navigator.userAgent)?'mobile':'desktop',device_name:navigator.platform||'Unknown',pin_hash:hash,is_active:true,last_active:new Date().toISOString()}),headers:{'Accept':'application/json'}});
+      // checkpoint wp3_priority_a (2026-11-28, isolated candidate) — PIN is now hashed with
+      // bcrypt server-side via /setup-pin, instead of this page computing+storing a SHA256
+      // hash directly. See verifyPin()'s own comment for why.
+      const did=getDeviceId();
+      const res=await fetch(_PROD_PROXY.replace('/prod-sb','/setup-pin'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({member_id:currentMember.id,device_id:did,pin:setupBuffer})});
+      const d=await res.json();
+      if(!d.success){showLoading(false);document.getElementById('setup-err').textContent='Failed to save PIN. Please try again.';setupBuffer='';setupFirstPin='';setupStep=1;updateDots('','sd');return;}
+      if(d.sessionToken)localStorage.setItem('t2s_member_token',d.sessionToken);
       localStorage.setItem('t2s_last_login',Date.now().toString());localStorage.setItem('t2s_mode','paid');showLoading(false);toast('✓ PIN set! Welcome to Trade2Spend.');setTimeout(()=>{window.location.href=MAIN_APP_URL;},800);
     }catch(e){showLoading(false);document.getElementById('setup-err').textContent='Failed to save PIN. Check connection.';setupBuffer='';setupFirstPin='';setupStep=1;updateDots('','sd');}
   }
@@ -399,7 +416,9 @@ async function processSetupPin(){
   const mid=localStorage.getItem('t2s_member_id'),mob=localStorage.getItem('t2s_mobile'),ll=parseInt(localStorage.getItem('t2s_last_login')||'0');
   if(mid&&mob){
     if(Date.now()-ll<SESSION_24H){window.location.href=MAIN_APP_URL;return;}
-    try{const members=await sbFetch(`members?id=eq.${mid}&status=eq.enabled`,{method:'GET',headers:{'Accept':'application/json'}});if(members&&members.length>0){currentMember=members[0];currentMobile='+91'+mob;showLoading(false);document.getElementById('pin-member-name').textContent='Session expired — enter PIN to continue';if(await checkLock()){showScreen('screen-pin');return;}showScreen('screen-pin');return;}}catch(e){}
+    // checkpoint wp3_priority_a (2026-11-29 revision) — re-validates via /check-mobile (by
+    // member_id this time) instead of a raw `members?id=eq...` GET through /prod-sb.
+    try{const res=await fetch(_PROD_PROXY.replace('/prod-sb','/check-mobile'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({member_id:mid,device_id:getDeviceId()})});const d=await res.json();if(d.exists&&!d.disabled){currentMember={id:d.memberId};currentMobile='+91'+mob;showLoading(false);document.getElementById('pin-member-name').textContent='Session expired — enter PIN to continue';if(await checkLock()){showScreen('screen-pin');return;}showScreen('screen-pin');return;}}catch(e){}
   }
   showLoading(false);showScreen('screen-mobile');
 })();
