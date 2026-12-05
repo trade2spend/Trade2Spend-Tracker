@@ -2337,16 +2337,39 @@
       finally { _subscribing = false; }
     }
 
+    const _MEMBER_SB_PROXY = 'https://api.trade2spend.com/member-sb';
+    // checkpoint wp3_priority_a (2026-11-28, isolated candidate) — a GET on `posts` routes
+    // through /member-sb with this device's member token (set by login.html's verifyPin()/
+    // processSetupPin() on successful login), so a paid/free_access/admin member actually gets
+    // their real unlocked view; without a token (or an expired one) it still works exactly as
+    // before, just redacted server-side by default now instead of unredacted — see
+    // TRADE2SPEND_WP3_SECURITY_REPORT.md section 2.5(c)-(d).
+    // FIX 2026-11-29 (Tushar's acceptance-review decision) — post_shares (like/unlike),
+    // push_subscriptions (push registration), and read_receipts (read tracking) ALSO now route
+    // through /member-sb with the token: these are member-owned writes/reads that /prod-sb no
+    // longer allows for non-admin callers. The ONE exception, left exactly as it was: a GET on
+    // post_shares with no member filter (the public "who liked these posts" aggregate used by
+    // fetchLikes() for every viewer, including anonymous ones) still goes through /prod-sb
+    // unauthenticated — that read was never member-specific and must keep working for everyone.
     async function sbFetch(path, opts={}) {
         const ctrl = new AbortController();
         const timer = setTimeout(() => ctrl.abort(), 12000);
         const { headers: extraHeaders, method: m = 'GET', body: reqBody, ..._ } = opts;
         try {
-            const res = await fetch(_PROD_PROXY, {
-                method: 'POST', signal: ctrl.signal,
-                headers: { 'Content-Type': 'application/json', 'x-t2s-prod': '240fafab6202751db308729ca1aac35023c5531dde428b58' },
-                body: JSON.stringify({ path, method: m, body: reqBody || null, headers: extraHeaders || {} })
-            });
+            const method = m.toUpperCase();
+            const isPostsGet = /^posts(\?|$)/.test(path) && method === 'GET';
+            const isMemberOwnedTable = /^(push_subscriptions|read_receipts)(\?|$)/.test(path)
+                || (/^post_shares(\?|$)/.test(path) && method !== 'GET'); // post_shares GET (the anonymous like-count aggregate) deliberately excluded
+            const useMemberSb = isPostsGet || isMemberOwnedTable;
+            const memberToken = useMemberSb ? localStorage.getItem('t2s_member_token') : null;
+            const url = useMemberSb ? _MEMBER_SB_PROXY : _PROD_PROXY;
+            const payload = useMemberSb
+                ? { token: memberToken, path, method, body: reqBody || null }
+                : { path, method, body: reqBody || null, headers: extraHeaders || {} };
+            const headers = useMemberSb
+                ? { 'Content-Type': 'application/json' }
+                : { 'Content-Type': 'application/json', 'x-t2s-prod': '240fafab6202751db308729ca1aac35023c5531dde428b58' };
+            const res = await fetch(url, { method: 'POST', signal: ctrl.signal, headers, body: JSON.stringify(payload) });
             if (!res.ok) throw new Error(`Proxy ${res.status}: ${await res.text()}`);
             const text = await res.text();
             return text ? JSON.parse(text) : [];
@@ -4975,12 +4998,20 @@
                 }
             }).catch(function() {});
         // Active-member tracking: update last_active in Supabase on open + every 5 min (fire-and-forget, never blocks UI)
+        // checkpoint wp3_priority_a (2026-11-29 revision) — this PATCH used to go through
+        // /prod-sb with the legacy static secret; `sessions` is now admin-only there (review
+        // item 2), so this one narrow, member-token-scoped heartbeat pattern moved to
+        // /member-sb instead, authorized by the caller's OWN token (never a client-claimed
+        // member_id/device_id — the server rebuilds the filter from the token itself).
         if(mode !== 'free' && memberId){
             const _did = localStorage.getItem('t2s_device_id');
             const _pingLastActive = () => {
                 if(!_did) return;
-                sbFetch(`sessions?member_id=eq.${memberId}&device_id=eq.${_did}&is_active=eq.true`,
-                    {method:'PATCH',body:JSON.stringify({last_active:new Date().toISOString()})}).catch(()=>{});
+                const _tok = localStorage.getItem('t2s_member_token');
+                if(!_tok) return; // no token yet (e.g. pre-login-flow-update device) — skip, best-effort only
+                fetch(_MEMBER_SB_PROXY, {method:'POST', headers:{'Content-Type':'application/json'},
+                    body: JSON.stringify({ token:_tok, path:`sessions?member_id=eq.${memberId}&device_id=eq.${_did}&is_active=eq.true`, method:'PATCH', body: JSON.stringify({last_active:new Date().toISOString()}) })
+                }).catch(()=>{});
             };
             _pingLastActive();
             setInterval(_pingLastActive, 300000);
