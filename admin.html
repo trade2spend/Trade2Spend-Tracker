@@ -1465,48 +1465,95 @@ html,body{background:var(--bg);color:var(--text);font-family:'Space Grotesk',san
   </div>
 </div>
 
-<!-- ── MANAGE MEMBERS TAB ── -->
+<!-- ── MANAGE TAB (checkpoint stage1_core_request_port, 2026-12-05) ── -->
+<!-- Restructured from a single member-list tab into 4 sub-tabs (Requests/Members/Activity/
+     Devices), porting UAT's manage_stage1 layout + the request-approval system that goes
+     with it. Activity is a placeholder until a later stage (full analytics screen). -->
 <div id="tab-manage" style="display:none;">
 <div class="page" style="margin-top:12px;">
 
-  <!-- Add Member -->
-  <div class="card" style="margin-bottom:10px;">
-    <div class="card-title"><span class="card-title-dot"></span>Add New Member</div>
-    <div class="grid2" style="margin-bottom:8px;">
-      <div class="field">
-        <div class="field-label">Mobile (10 digits)</div>
-        <input type="tel" id="mgmt-mobile" inputmode="numeric" maxlength="10" placeholder="98XXXXXXXX" style="background:var(--bg3);border:0.5px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-size:15px;font-weight:600;padding:10px;outline:none;width:100%;font-family:'Space Grotesk',sans-serif;" oninput="this.value=this.value.replace(/\D/g,'')">
-      </div>
-      <div class="field">
-        <div class="field-label">Name</div>
-        <input type="text" id="mgmt-name" placeholder="e.g. Rahul Sharma" style="background:var(--bg3);border:0.5px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-size:15px;font-weight:600;padding:10px;outline:none;width:100%;font-family:'Space Grotesk',sans-serif;">
-      </div>
-    </div>
-    <div class="grid2" style="margin-bottom:12px;">
-      <div class="field">
-        <div class="field-label">Tier</div>
-        <select id="mgmt-tier" style="background:var(--bg3);border:0.5px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-size:15px;font-weight:600;padding:10px;outline:none;width:100%;font-family:'Space Grotesk',sans-serif;box-sizing:border-box;min-height:44px;">
-          <option value="paid">Paid Member</option>
-          <option value="free">Free Member</option>
-        </select>
-      </div>
-      <div class="field">
-        <div class="field-label">Subscription End</div>
-        <input type="date" id="mgmt-subend" style="background:var(--bg3);border:0.5px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-size:15px;font-weight:600;padding:10px;outline:none;width:100%;font-family:'Space Grotesk',sans-serif;box-sizing:border-box;min-height:44px;-webkit-appearance:none;appearance:none;">
-      </div>
-    </div>
-    <button onclick="addMember()" style="width:100%;padding:12px;background:var(--green);border:none;border-radius:var(--radius-sm);color:#fff;font-size:14px;font-weight:700;font-family:'Space Grotesk',sans-serif;cursor:pointer;">+ Add Member</button>
-    <div id="mgmt-add-msg" style="font-size:12px;margin-top:8px;text-align:center;display:none;"></div>
+  <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:3px;margin-bottom:10px;">
+    <button id="fa-sub-requests" onclick="showFaSubTab('requests')" style="font-size:11px;font-weight:700;padding:8px 4px;border-radius:8px;border:none;background:var(--gold);color:#fff;cursor:pointer;font-family:'Space Grotesk',sans-serif;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Requests <span id="mg-req-badge" style="display:none;background:#dc2626;color:#fff;border-radius:10px;font-size:10px;font-weight:700;padding:1px 6px;margin-left:2px;"></span></button>
+    <button id="fa-sub-members" onclick="showFaSubTab('members')" style="font-size:11px;font-weight:700;padding:8px 4px;border-radius:8px;border:none;background:var(--bg3);color:var(--text);cursor:pointer;font-family:'Space Grotesk',sans-serif;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Members</button>
+    <button id="fa-sub-activity" onclick="showFaSubTab('activity')" style="font-size:11px;font-weight:700;padding:8px 4px;border-radius:8px;border:none;background:var(--bg3);color:var(--text);cursor:pointer;font-family:'Space Grotesk',sans-serif;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Activity</button>
+    <button id="fa-sub-devices" onclick="showFaSubTab('devices')" style="font-size:11px;font-weight:700;padding:8px 4px;border-radius:8px;border:none;background:var(--bg3);color:var(--text);cursor:pointer;font-family:'Space Grotesk',sans-serif;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Devices</button>
   </div>
 
-  <!-- Search + List -->
-  <div class="card">
-    <div class="card-title"><span class="card-title-dot"></span>Member List</div>
-    <div style="display:flex;gap:8px;margin-bottom:10px;">
-      <input type="tel" id="mgmt-search" inputmode="numeric" maxlength="10" placeholder="Search by mobile..." style="flex:1;background:var(--bg3);border:0.5px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-size:14px;padding:9px 10px;outline:none;font-family:'Space Grotesk',sans-serif;" oninput="this.value=this.value.replace(/\D/g,'');filterMembers(this.value)">
-      <button onclick="loadMembers()" style="padding:9px 14px;background:var(--bg4);border:0.5px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-size:12px;font-weight:600;font-family:'Space Grotesk',sans-serif;cursor:pointer;">↺ Refresh</button>
+  <!-- REQUESTS -->
+  <div id="fa-panel-requests" style="display:none;">
+    <div class="card">
+      <div class="card-title"><span class="card-title-dot"></span>Access Requests</div>
+      <div style="display:flex;gap:6px;margin-bottom:10px;">
+        <select id="fa-req-filter" onchange="loadAccessRequests(this.value)" style="flex:1;background:var(--bg3);border:0.5px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-size:12px;padding:7px 8px;outline:none;font-family:'Space Grotesk',sans-serif;">
+          <option value="pending">Pending</option>
+          <option value="approved">Approved</option>
+          <option value="rejected">Rejected</option>
+          <option value="blocked">Blocked</option>
+          <option value="all">All</option>
+        </select>
+        <button onclick="loadAccessRequests(document.getElementById('fa-req-filter').value)" style="padding:7px 12px;background:var(--bg4);border:0.5px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-size:11px;font-weight:600;font-family:'Space Grotesk',sans-serif;cursor:pointer;">↺</button>
+      </div>
+      <div id="fa-requests-list" style="font-size:13px;color:var(--muted);text-align:center;padding:16px 0;">Loading…</div>
     </div>
-    <div id="mgmt-list" style="font-size:13px;color:var(--muted);text-align:center;padding:20px 0;">Tap Refresh to load members</div>
+  </div>
+
+  <!-- MEMBERS -->
+  <div id="fa-panel-members" style="display:none;">
+    <!-- Add Member -->
+    <div class="card" style="margin-bottom:10px;">
+      <div class="card-title"><span class="card-title-dot"></span>Add New Member</div>
+      <div class="grid2" style="margin-bottom:8px;">
+        <div class="field">
+          <div class="field-label">Mobile (10 digits)</div>
+          <input type="tel" id="mgmt-mobile" inputmode="numeric" maxlength="10" placeholder="98XXXXXXXX" style="background:var(--bg3);border:0.5px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-size:15px;font-weight:600;padding:10px;outline:none;width:100%;font-family:'Space Grotesk',sans-serif;" oninput="this.value=this.value.replace(/\D/g,'')">
+        </div>
+        <div class="field">
+          <div class="field-label">Name</div>
+          <input type="text" id="mgmt-name" placeholder="e.g. Rahul Sharma" style="background:var(--bg3);border:0.5px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-size:15px;font-weight:600;padding:10px;outline:none;width:100%;font-family:'Space Grotesk',sans-serif;">
+        </div>
+      </div>
+      <div class="grid2" style="margin-bottom:12px;">
+        <div class="field">
+          <div class="field-label">Tier</div>
+          <select id="mgmt-tier" style="background:var(--bg3);border:0.5px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-size:15px;font-weight:600;padding:10px;outline:none;width:100%;font-family:'Space Grotesk',sans-serif;box-sizing:border-box;min-height:44px;">
+            <option value="paid">Paid Member</option>
+            <option value="free">Free Member</option>
+          </select>
+        </div>
+        <div class="field">
+          <div class="field-label">Subscription End</div>
+          <input type="date" id="mgmt-subend" style="background:var(--bg3);border:0.5px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-size:15px;font-weight:600;padding:10px;outline:none;width:100%;font-family:'Space Grotesk',sans-serif;box-sizing:border-box;min-height:44px;-webkit-appearance:none;appearance:none;">
+        </div>
+      </div>
+      <button onclick="addMember()" style="width:100%;padding:12px;background:var(--green);border:none;border-radius:var(--radius-sm);color:#fff;font-size:14px;font-weight:700;font-family:'Space Grotesk',sans-serif;cursor:pointer;">+ Add Member</button>
+      <div id="mgmt-add-msg" style="font-size:12px;margin-top:8px;text-align:center;display:none;"></div>
+    </div>
+
+    <!-- Search + List -->
+    <div class="card">
+      <div class="card-title"><span class="card-title-dot"></span>Member List</div>
+      <div style="display:flex;gap:8px;margin-bottom:10px;">
+        <input type="tel" id="mgmt-search" inputmode="numeric" maxlength="10" placeholder="Search by mobile..." style="flex:1;background:var(--bg3);border:0.5px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-size:14px;padding:9px 10px;outline:none;font-family:'Space Grotesk',sans-serif;" oninput="this.value=this.value.replace(/\D/g,'');filterMembers(this.value)">
+        <button onclick="loadMembers()" style="padding:9px 14px;background:var(--bg4);border:0.5px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-size:12px;font-weight:600;font-family:'Space Grotesk',sans-serif;cursor:pointer;">↺ Refresh</button>
+      </div>
+      <div id="mgmt-list" style="font-size:13px;color:var(--muted);text-align:center;padding:20px 0;">Tap Refresh to load members</div>
+    </div>
+  </div>
+
+  <!-- ACTIVITY (placeholder — full analytics screen is a later stage) -->
+  <div id="fa-panel-activity" style="display:none;">
+    <div class="card">
+      <div class="card-title"><span class="card-title-dot"></span>Activity</div>
+      <div style="font-size:13px;color:var(--muted);text-align:center;padding:20px 0;">Coming in a later stage.</div>
+    </div>
+  </div>
+
+  <!-- DEVICES (request-abuse blocking only — the 24h activity-abuse block is a later stage) -->
+  <div id="fa-panel-devices" style="display:none;">
+    <div class="card">
+      <div class="card-title"><span class="card-title-dot"></span>Blocked Devices</div>
+      <div id="fa-devices-list" style="font-size:13px;color:var(--muted);text-align:center;padding:16px 0;">Loading…</div>
+    </div>
   </div>
 
 </div>
@@ -1574,7 +1621,7 @@ function showTab(t){
   if(t==='setup') { checkKotakStatus(); checkServerStatus(); }
   if(t==='campaign'){if(typeof updateCanvas==='function')updateCanvas();if(typeof updateCaption==='function')updateCaption();}
   if(t==='campaign') updateCampaignPreview();
-  if(t==='manage') loadMembers();
+  if(t==='manage') showFaSubTab('requests');
   if(t==='membership') fetchMemberStats();
 }
 
@@ -1642,7 +1689,7 @@ async function loadMembers(){
   const el = document.getElementById('mgmt-list');
   el.innerHTML = '<div style="text-align:center;padding:16px;color:var(--muted);">Loading...</div>';
   try {
-    allMembers = await sbGet('members?select=id,mobile,name,tier,status,subscription_end&order=created_at.desc&limit=200');
+    allMembers = await sbGet('members?select=id,mobile,name,tier,status,subscription_end,free_access,free_access_blocked&order=created_at.desc&limit=200');
     renderMemberList(allMembers);
   } catch(e){
     el.innerHTML = `<div style="color:var(--red);text-align:center;padding:16px;">Failed to load: ${esc(e.message)}</div>`;
@@ -1694,6 +1741,14 @@ function renderMemberList(members){
     const statusBtn = isEnabled
       ? `<button onclick="setMemberDetailStatus('${safeId}','disabled',true)" style="${qb};background:var(--redbg);color:var(--red);border-color:var(--redborder);">✕ Disable</button>`
       : `<button onclick="setMemberDetailStatus('${safeId}','enabled',true)" style="${qb};background:var(--greenbg);color:var(--green);border-color:var(--greenborder);">✓ Enable</button>`;
+    // checkpoint stage1_core_request_port (2026-12-05) — free-access block/unblock, ported
+    // from UAT's memberBlock/memberUnblock. ID only in onclick (safe); mobile shown as plain
+    // text elsewhere in the row already, never interpolated into an onclick string.
+    const freeAccessBtn = m.tier !== 'paid' && m.free_access_blocked === true
+      ? `<button onclick="memberUnblock('${safeId}')" style="${qb};background:var(--greenbg);color:var(--green);border-color:var(--greenborder);">✓ Unblock</button>`
+      : (m.tier !== 'paid' && m.free_access === true
+        ? `<button onclick="memberBlock('${safeId}')" style="${qb};background:var(--redbg);color:var(--red);border-color:var(--redborder);">🚫 Block</button>`
+        : '');
     return `
       <div style="padding:10px 0;border-bottom:0.5px solid var(--border);">
         <div style="display:flex;align-items:flex-start;gap:8px;margin-bottom:8px;cursor:pointer;" onclick="openMemberDetail('${safeId}')">
@@ -1709,9 +1764,225 @@ function renderMemberList(members){
           <button onclick="extendSubscription('${safeId}',30,true)" style="${qb}">+1M</button>
           ${tierBtn}
           ${statusBtn}
+          ${freeAccessBtn}
         </div>
       </div>`;
   }).join('');
+}
+
+// ── MANAGE: REQUESTS / DEVICES (checkpoint stage1_core_request_port, 2026-12-05) ──────────
+// Ported from UAT/admin_uat.html (loadAccessRequests/actionRequestDirect/blockDeviceDirect/
+// loadBlockedDevices/unblockDevice/memberBlock/memberUnblock/_mgLogoutDevices), same logic,
+// same access_requests/device_blocks/members field shapes — only the transport differs
+// (sbGet/sbPatch/sbPost/sbDelete here go through /prod-sb with the admin token, same as
+// every other call in this file, instead of UAT's /uat-admin-sb). Deliberately excludes:
+// the Activity-screen convenience wrappers (_actApprove/_actBlock), the 24h activity-abuse
+// device block (blockDevice24h, scope:'app'), the device-history "multiple requests from
+// this device" warning, and the inactivity re-apply tag — all later-stage or UAT-polish
+// items, not part of this port.
+let _faReqGen = 0, _faReqFilter = 'pending';
+
+function showFaSubTab(tab) {
+  ['requests', 'members', 'activity', 'devices'].forEach(t => {
+    const panel = document.getElementById(`fa-panel-${t}`);
+    if (panel) panel.style.display = t === tab ? 'block' : 'none';
+    const btn = document.getElementById(`fa-sub-${t}`);
+    if (btn) { btn.style.background = t === tab ? 'var(--gold)' : 'var(--bg3)'; btn.style.color = t === tab ? '#fff' : 'var(--text)'; }
+  });
+  if (tab === 'requests') loadAccessRequests(_faReqFilter);
+  if (tab === 'members') loadMembers();
+  if (tab === 'devices') loadBlockedDevices();
+}
+
+async function sbDelete(path) {
+  return sbProxy(path, 'DELETE');
+}
+
+async function _mgLatestRequest(memberId) {
+  const r = await sbGet(`access_requests?member_id=eq.${memberId}&order=created_at.desc&limit=1&select=id,status`);
+  return (Array.isArray(r) && r[0]) ? r[0] : null;
+}
+
+// sweep_logout (ported from UAT, 2026-11-16 there) — blocking a member also logs them out on
+// every device immediately, rather than waiting for the next live-signal/heartbeat check.
+async function _mgLogoutDevices(memberId) {
+  if (!/^[0-9a-f-]{36}$/i.test(String(memberId || ''))) return 'bad id';
+  try { await sbPatch(`sessions?member_id=eq.${memberId}`, { is_active: false }); return ''; }
+  catch (e) { return e.message || 'error'; }
+}
+
+async function loadAccessRequests(statusFilter = 'pending') {
+  const list = document.getElementById('fa-requests-list');
+  if (!list) return;
+  const gen = ++_faReqGen;
+  _faReqFilter = statusFilter;
+  list.innerHTML = '<div style="color:var(--muted);font-size:13px;text-align:center;padding:16px;">Loading…</div>';
+  try {
+    const qFilter = statusFilter === 'all' ? '' : `&status=eq.${statusFilter}`;
+    const reqs = await sbGet(`access_requests?select=id,member_id,name,device_id,device_type,created_at,status,reviewed_at,block_reason,members(mobile,name,tier,free_access,free_access_blocked)${qFilter}&order=created_at.desc&limit=50`);
+    if (gen !== _faReqGen) return;
+    if (!reqs.length) { list.innerHTML = '<div style="color:var(--muted);font-size:12px;text-align:center;padding:12px;">No requests found.</div>'; return; }
+
+    const deviceIds = [...new Set(reqs.map(r => r.device_id).filter(Boolean))];
+    const blocks = deviceIds.length ? await sbGet(`device_blocks?device_id=in.(${deviceIds.join(',')})&scope=eq.requests&select=device_id,blocked_until`).catch(() => null) : [];
+    if (gen !== _faReqGen) return;
+    const now = Date.now();
+    const devKnown = blocks !== null;
+    const blockedDev = new Set((blocks || []).filter(b => !b.blocked_until || new Date(b.blocked_until).getTime() > now).map(b => b.device_id));
+
+    const btn = (bg, fg, label, onclick) => `<button onclick="${onclick}" style="flex:1;min-width:70px;font-size:12px;font-weight:700;padding:7px;border:none;border-radius:8px;background:${bg};color:${fg};cursor:pointer;font-family:'Space Grotesk',sans-serif;">${label}</button>`;
+    list.innerHTML = reqs.map(req => {
+      const member = req.members || {};
+      const mobile = esc((member.mobile || '').replace('+91', '') || '—');
+      const name = esc(member.name || req.name || '—');
+      const date = req.created_at ? new Date(req.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
+      const statusColors = { pending: '#d97706', approved: '#059669', rejected: '#6b7280', blocked: '#dc2626' };
+      const statusColor = statusColors[req.status] || '#6b7280';
+      const isPending = req.status === 'pending';
+      const isRejected = req.status === 'rejected';
+      const personBlocked = member.free_access_blocked === true;
+      const deviceBlocked = !!(devKnown && req.device_id && blockedDev.has(req.device_id));
+      const isRemoved = req.status === 'blocked' && req.block_reason === 'removed';
+      let labelText = String(req.status || '').toUpperCase();
+      let labelColor = statusColor;
+      if (personBlocked && deviceBlocked) { labelText = 'PERSON + DEVICE BLOCKED'; labelColor = '#dc2626'; }
+      else if (personBlocked) { labelText = 'PERSON BLOCKED'; labelColor = '#dc2626'; }
+      else if (deviceBlocked) { labelText = 'DEVICE BLOCKED'; labelColor = '#dc2626'; }
+      else if (isRemoved) { labelText = 'REMOVED (ADMIN)'; labelColor = '#b45309'; }
+      const label = `<span style="font-size:11px;font-weight:700;color:${labelColor};background:${labelColor}22;padding:3px 8px;border-radius:10px;white-space:nowrap;">${esc(labelText)}</span>`;
+      const devIcon = req.device_type === 'mobile' ? '📱' : req.device_type === 'desktop' ? '🖥️' : '';
+      const mid = esc(req.member_id), rid = esc(req.id), did = esc(req.device_id || '');
+      let actions = '';
+      if (isPending || isRejected) {
+        actions = btn('#059669', '#fff', '✅ Approve', `actionRequestDirect('${rid}','${mid}','approve')`)
+          + (isPending ? btn('#e5e7eb', '#374151', '❌ Reject', `actionRequestDirect('${rid}','${mid}','reject')`)
+            + btn('#dc2626', '#fff', '🚫 Block #', `actionRequestDirect('${rid}','${mid}','block_number')`)
+            + (req.device_id && !deviceBlocked ? btn('#7c3aed', '#fff', '📵 Block Device', `blockDeviceDirect('${did}')`) : '') : '');
+      } else if (personBlocked) {
+        actions = btn('#059669', '#fff', '✓ Unblock', `memberUnblock('${mid}')`);
+      } else if (req.status === 'approved' && member.tier !== 'paid' && member.free_access === true) {
+        actions = btn('#dc2626', '#fff', '🚫 Block', `memberBlock('${mid}')`);
+      }
+      if (deviceBlocked) actions += btn('#7c3aed', '#fff', 'Unblock device', `showFaSubTab('devices')`);
+      return `<div style="border:1px solid var(--border2);border-radius:8px;padding:10px;margin-bottom:8px;">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:4px;">
+          <div>
+            <div style="font-size:13px;font-weight:700;color:var(--text);">${name} ${devIcon}</div>
+            <div style="font-size:11px;color:var(--muted);">${mobile} · Applied: ${date}</div>
+            ${req.status === 'blocked' && req.reviewed_at ? `<div style="font-size:11px;color:${isRemoved ? '#b45309' : '#b91c1c'};">${isRemoved ? 'Removed on' : 'Blocked on'}: ${new Date(req.reviewed_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}${req.block_reason === 'person' ? ' · Person' : req.block_reason === 'device' ? ' · Device' : isRemoved ? ' · By admin' : ''}</div>` : ''}
+          </div>
+          ${label}
+        </div>
+        ${actions ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">${actions}</div>` : ''}
+      </div>`;
+    }).join('');
+
+    const badge = document.getElementById('mg-req-badge');
+    if (badge) {
+      const pendingCount = reqs.filter(r => r.status === 'pending').length;
+      if (statusFilter === 'pending') { badge.textContent = pendingCount; badge.style.display = pendingCount > 0 ? 'inline' : 'none'; }
+    }
+  } catch (e) { if (gen === _faReqGen) list.innerHTML = `<div style="color:#dc2626;font-size:12px;">Error: ${esc(e.message)}</div>`; }
+}
+
+async function actionRequestDirect(requestId, memberId, action) {
+  try {
+    const _cur = await sbGet(`access_requests?id=eq.${requestId}&select=status`);
+    if (!_cur || !_cur.length) { showToast('❌ Request not found'); return; }
+    if (_cur[0].status !== 'pending' && !(_cur[0].status === 'rejected' && action === 'approve')) {
+      showToast(`⚠️ Already ${_cur[0].status} — no action taken`);
+      loadAccessRequests(_faReqFilter);
+      return;
+    }
+    if (action === 'approve') {
+      await Promise.all([
+        sbPatch(`access_requests?id=eq.${requestId}`, { status: 'approved', reviewed_at: new Date().toISOString(), block_reason: null }),
+        sbPatch(`members?id=eq.${memberId}`, { free_access: true, status: 'enabled' })
+      ]);
+      showToast('✅ Approved — free access granted');
+    } else if (action === 'reject') {
+      await sbPatch(`access_requests?id=eq.${requestId}`, { status: 'rejected', last_rejected_at: new Date().toISOString(), reviewed_at: new Date().toISOString() });
+      showToast('❌ Request rejected');
+    } else if (action === 'block_number') {
+      await Promise.all([
+        sbPatch(`access_requests?id=eq.${requestId}`, { status: 'blocked', reviewed_at: new Date().toISOString(), block_reason: 'person' }),
+        sbPatch(`members?id=eq.${memberId}`, { free_access_blocked: true })
+      ]);
+      const _devErr = await _mgLogoutDevices(memberId);
+      showToast('🚫 Number blocked — member cannot request again' + (_devErr ? ' (devices not logged out: ' + _devErr + ')' : ''));
+    }
+    loadAccessRequests(_faReqFilter);
+  } catch (e) { showToast('❌ ' + e.message); }
+}
+
+async function blockDeviceDirect(deviceId) {
+  if (!confirm('Block this device? All pending requests from it will be blocked and future submissions rejected.')) return;
+  try {
+    await Promise.all([
+      sbPost('device_blocks', { device_id: deviceId, reason: 'Blocked by admin', scope: 'requests' }),
+      sbPatch(`access_requests?device_id=eq.${deviceId}&status=eq.pending`, { status: 'blocked', reviewed_at: new Date().toISOString(), block_reason: 'device' })
+    ]);
+    showToast('📵 Device blocked — all pending requests from it are blocked');
+    loadAccessRequests(_faReqFilter);
+  } catch (e) { showToast('❌ ' + e.message); }
+}
+
+async function loadBlockedDevices() {
+  const list = document.getElementById('fa-devices-list');
+  if (!list) return;
+  list.innerHTML = '<div style="color:var(--muted);font-size:12px;">Loading...</div>';
+  try {
+    const blocks = await sbGet('device_blocks?scope=eq.requests&select=*&order=blocked_at.desc');
+    if (!blocks.length) { list.innerHTML = '<div style="color:var(--muted);font-size:12px;text-align:center;padding:12px;">No blocked devices.</div>'; return; }
+    list.innerHTML = blocks.map(b => {
+      const when = b.blocked_at ? new Date(b.blocked_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
+      const isExpired = b.blocked_until && new Date(b.blocked_until) <= new Date();
+      const statusLabel = !b.blocked_until ? 'Permanent' : isExpired ? 'Temporary — expired' : `Temporary — until ${new Date(b.blocked_until).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
+      const safeDevId = esc(b.device_id);
+      return `<div style="border:1px solid var(--redborder);border-radius:8px;padding:10px;margin-bottom:8px;background:var(--redbg);">
+        <div style="font-size:11px;font-weight:700;color:var(--red);word-break:break-all;margin-bottom:2px;">${safeDevId}</div>
+        <div style="font-size:11px;color:var(--muted);margin-bottom:2px;">${esc(b.reason || '—')} · ${when}</div>
+        <div style="font-size:11px;font-weight:700;color:${b.blocked_until ? 'var(--gold)' : 'var(--red)'};margin-bottom:6px;">${statusLabel}</div>
+        <button onclick="unblockDevice('${safeDevId}')" style="font-size:11px;font-weight:700;padding:5px 12px;border:none;border-radius:8px;background:var(--green);color:#fff;cursor:pointer;font-family:'Space Grotesk',sans-serif;">🔓 Unblock</button>
+      </div>`;
+    }).join('');
+  } catch (e) { list.innerHTML = `<div style="color:#dc2626;font-size:12px;">Error: ${esc(e.message)}</div>`; }
+}
+
+async function unblockDevice(deviceId) {
+  if (!confirm('Unblock this device? The owner will be able to submit access requests again.')) return;
+  try {
+    await sbDelete(`device_blocks?device_id=eq.${deviceId}&scope=eq.requests`);
+    showToast('✅ Device unblocked');
+    loadBlockedDevices();
+  } catch (e) { showToast('❌ ' + e.message); }
+}
+
+async function memberBlock(memberId) {
+  if (!confirm('Block this member’s free access? They lose access and are logged out immediately. You can unblock them later from Members or Requests.')) return;
+  try {
+    await sbPatch(`members?id=eq.${memberId}`, { free_access: false, free_access_blocked: true });
+  } catch (e) { showToast('❌ ' + e.message); return; }
+  const _devErr = await _mgLogoutDevices(memberId);
+  try {
+    const req = await _mgLatestRequest(memberId);
+    if (req) await sbPatch(`access_requests?id=eq.${req.id}`, { status: 'blocked', reviewed_at: new Date().toISOString(), block_reason: 'person' });
+    showToast('🚫 Member blocked' + (_devErr ? ' (devices not logged out: ' + _devErr + ')' : ''));
+  } catch (e) { showToast('🚫 Member blocked (request list not updated: ' + e.message + ')'); }
+  loadMembers();
+}
+
+async function memberUnblock(memberId) {
+  if (!confirm('Unblock this member? Their free access comes back right away.')) return;
+  try {
+    await sbPatch(`members?id=eq.${memberId}`, { free_access: true, free_access_blocked: false });
+  } catch (e) { showToast('❌ ' + e.message); return; }
+  try {
+    const req = await _mgLatestRequest(memberId);
+    if (req) await sbPatch(`access_requests?id=eq.${req.id}`, { status: 'approved', reviewed_at: new Date().toISOString(), block_reason: null });
+    showToast('✅ Member unblocked — access restored');
+  } catch (e) { showToast('✅ Member unblocked (request list not updated: ' + e.message + ')'); }
+  loadMembers();
 }
 
 // ── MEMBER DETAIL SHEET ──────────────────────────────────────────────────────
