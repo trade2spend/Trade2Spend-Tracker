@@ -286,16 +286,115 @@ html,body{height:100%;font-family:'Plus Jakarta Sans',sans-serif;overflow:hidden
   </div>
 </div>
 
+<!-- ── checkpoint stage1_core_request_port (2026-12-05) — apply-for-free-access screens,
+     ported from UAT/login_uat.html (screen-intro/screen-register/screen-pending), reusing
+     Production's existing form-card/input-label/submit-btn/err-msg classes instead of UAT's
+     inline styles. Simplified from UAT's 3-step intro→dos-donts→register into 2 steps
+     (intro→register) — the full SEBI disclaimer/consent text is kept in full on the register
+     screen either way, only the extra "Do's and Don'ts" interstitial screen is dropped. The
+     live "what counts as activity"/inactivity-removal messaging UAT shows here is deliberately
+     NOT ported — that depends on Stage 3's not-yet-built timers/routes; showing it now would
+     describe a rule that doesn't exist on Production yet. ── -->
+<div class="screen hidden" id="screen-intro">
+  <div class="page-wrap">
+    <div class="form-card">
+      <button onclick="showScreen('screen-mobile')" style="background:none;border:none;font-size:0.88rem;font-weight:700;color:var(--primary);cursor:pointer;padding:0 0 14px;font-family:inherit;">← Back</button>
+      <div id="intro-inact-msg" style="display:none;background:#fffbeb;border:1px solid #f59e0b;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:0.8rem;font-weight:600;color:#92400e;line-height:1.5;"></div>
+      <div class="form-title">Apply for Limited Access</div>
+      <div class="form-sub">We'll review your request and approve it manually</div>
+      <div style="background:var(--card-alt,#f3f0f8);border-radius:12px;padding:14px;margin:14px 0 18px;font-size:0.82rem;line-height:1.8;color:inherit;">
+        <div>✅ Free access to paid trade alerts</div>
+        <div>✅ Full analysis &amp; follow-ups</div>
+      </div>
+      <button id="intro-continue-btn" onclick="_introContinue()" class="submit-btn">Continue →</button>
+    </div>
+  </div>
+</div>
+
+<div class="screen hidden" id="screen-register">
+  <div class="page-wrap">
+    <div class="form-card">
+      <button onclick="showScreen('screen-intro')" style="background:none;border:none;font-size:0.88rem;font-weight:700;color:var(--primary);cursor:pointer;padding:0 0 14px;font-family:inherit;">← Back</button>
+      <div class="form-title">Request Access</div>
+      <div class="form-sub">Limited access — we'll review your request</div>
+      <div style="background:#f0f4ff;border-radius:8px;padding:9px 12px;margin:14px 0;font-size:0.83rem;color:var(--primary);font-weight:600;">📱 +91 <span id="reg-mobile-display" style="font-weight:800;"></span></div>
+      <label class="input-label" id="reg-name-label">Your Name *</label>
+      <input id="reg-name-input" type="text" placeholder="Enter your full name" maxlength="60" oninput="_checkRegEnable()"
+        style="width:100%;padding:12px 13px;border:1.5px solid #e5e0f0;border-radius:10px;font-size:0.9rem;font-family:inherit;color:inherit;background:var(--bg,#f9f8fc);outline:none;margin-bottom:14px;">
+      <div style="background:#fff5f5;border:2px solid #dc2626;border-radius:10px;padding:12px;margin-bottom:14px;">
+        <p style="font-size:0.72rem;font-weight:800;color:#dc2626;margin:0 0 8px;">⚠️ MANDATORY DISCLAIMER — READ CAREFULLY</p>
+        <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;">
+          <input type="checkbox" id="reg-consent-check" onchange="_checkRegEnable()" style="margin-top:3px;flex-shrink:0;width:18px;height:18px;accent-color:#dc2626;">
+          <span style="font-size:0.78rem;color:#7f1d1d;line-height:1.6;">Trade2Spend is <b>NOT registered with SEBI</b> as a Research Analyst or Investment Advisor. All trade alerts and posts are strictly for <b>educational purposes only</b> and do <b>not</b> constitute investment advice. Trading in options involves <b>significant risk of loss</b>. I accept full responsibility for my own trading decisions.</span>
+        </label>
+      </div>
+      <button id="reg-submit-btn" onclick="submitRegistration()" disabled class="submit-btn" style="opacity:0.5;">Submit Request →</button>
+      <div id="reg-msg" style="display:none;font-size:0.8rem;margin-top:10px;text-align:center;"></div>
+    </div>
+  </div>
+</div>
+
+<div class="screen hidden" id="screen-pending">
+  <div class="page-wrap">
+    <div class="form-card" style="text-align:center;">
+      <div style="font-size:2.5rem;margin-bottom:10px;">⏳</div>
+      <div class="form-title">Request Under Review</div>
+      <div class="form-sub">Your access request has been submitted. We'll review and notify you once approved.</div>
+      <button onclick="continuePendingAsLimited()" class="submit-btn" style="margin-top:18px;">Continue as Limited Access →</button>
+    </div>
+  </div>
+</div>
+
 <script>
 const _PROD_PROXY='https://api.trade2spend.com/prod-sb';
 const MAIN_APP_URL='index.html';
 const WELCOME_URL='index.html';
 const SESSION_24H=24*60*60*1000;
-let currentMobile='',currentMember=null,pinBuffer='',setupBuffer='',setupFirstPin='',setupStep=1,failedAttempts=0,crossDeviceSessionId=null;
+let currentMobile='',currentMember=null,pinBuffer='',setupBuffer='',setupFirstPin='',setupStep=1,failedAttempts=0,crossDeviceSessionId=null,currentUnregisteredMobile='';
 const MAX_ATTEMPTS=3,LOCK_MINUTES=30;
 const WEAK_PINS=['2222','3333','4444','5555','6666','7777','8888','9999','0000','1234','4321','1212'];
 
 function showScreen(id){document.querySelectorAll('.screen').forEach(s=>s.classList.add('hidden'));document.getElementById(id).classList.remove('hidden');}
+// checkpoint stage1_core_request_port (2026-12-05) — ported from UAT/login_uat.html's _p4().
+// Calls the new pre-login /prod-* doors (resolve-member/access-request-status/submit-access-
+// request). A rate-limit (429) or not-configured (503) response is still valid JSON but must
+// never be read as a real answer, so !res.ok is treated the same as a network failure (null).
+async function _p4(path,body){
+  try{
+    const res=await fetch(`https://api.trade2spend.com${path}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    if(!res.ok)return null;
+    return await res.json();
+  }catch(e){return null;}
+}
+function _introContinue(){showScreen('screen-register');}
+function _checkRegEnable(){const n=(document.getElementById('reg-name-input')?.value||'').trim();const c=document.getElementById('reg-consent-check')?.checked;const btn=document.getElementById('reg-submit-btn');if(btn){btn.disabled=!(n&&c);btn.style.opacity=(n&&c)?'1':'0.5';}}
+function continuePendingAsLimited(){localStorage.setItem('t2s_mode','free');window.location.href=MAIN_APP_URL;}
+async function submitRegistration(){
+  const name=(document.getElementById('reg-name-input')?.value||'').trim();
+  const consent=document.getElementById('reg-consent-check')?.checked;
+  const btn=document.getElementById('reg-submit-btn');const msg=document.getElementById('reg-msg');
+  if(!name||!consent||!currentUnregisteredMobile)return;
+  btn.disabled=true;btn.textContent='Submitting...';btn.style.opacity='0.7';
+  try{
+    const did=getDeviceId();const deviceType=/Mobi|Android/i.test(navigator.userAgent)?'mobile':'desktop';
+    const mobile='+91'+currentUnregisteredMobile;
+    const consentText='I understand that Trade2Spend is not SEBI registered. All trade alerts and posts are for educational purposes only and do not constitute investment advice. I accept full responsibility for my own trading decisions.';
+    const r=await _p4('/prod-submit-access-request',{mobile,name,consent_text:consentText,device_id:did,device_type:deviceType});
+    if(!r||!r.success){
+      if(r&&r.deviceBlocked){msg.style.display='block';msg.style.color='#dc2626';msg.textContent='This device has been restricted. Contact @tusharview on Telegram.';}
+      else if(r&&r.rateLimited){msg.style.display='block';msg.style.color='#dc2626';msg.textContent='Too many requests from this device. Try again after 24 hours.';}
+      else if(r&&r.disabled){msg.style.display='block';msg.style.color='#dc2626';msg.textContent='Your account is suspended. Contact @tusharview on Telegram.';}
+      else if(r&&r.alreadyPending){msg.style.display='block';msg.style.color='#d97706';msg.textContent='Your request is already pending. You will be notified once reviewed.';btn.style.display='none';setTimeout(()=>{localStorage.setItem('t2s_mode','free');window.location.href=MAIN_APP_URL;},2500);return;}
+      else if(r&&r.rejectedCooldown){msg.style.display='block';msg.style.color='#dc2626';msg.textContent='Please wait 24 hours after rejection before applying again.';}
+      else if(r&&r.blocked){msg.style.display='block';msg.style.color='#dc2626';msg.textContent='Your account is blocked. Contact @tusharview on Telegram.';}
+      else{msg.style.display='block';msg.style.color='#dc2626';msg.textContent='Something went wrong. Please try again.';}
+      btn.disabled=false;btn.textContent='Submit Request →';btn.style.opacity='1';
+      return;
+    }
+    msg.style.display='block';msg.style.color='#059669';msg.innerHTML='✅ Request submitted! Logging you in as limited access...';btn.style.display='none';
+    setTimeout(()=>{localStorage.setItem('t2s_mode','free');window.location.href=MAIN_APP_URL;},2000);
+  }catch(e){msg.style.display='block';msg.style.color='#dc2626';msg.textContent='Something went wrong. Please try again.';btn.disabled=false;btn.textContent='Submit Request →';btn.style.opacity='1';}
+}
 function showLoading(v){document.getElementById('loading').classList.toggle('show',v);}
 function toast(msg,dur=2500){const t=document.getElementById('toast');t.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),dur);}
 function getDeviceId(){let id=localStorage.getItem('t2s_device_id');if(!id){const b=crypto.getRandomValues(new Uint8Array(12));id='dev_'+Array.from(b,x=>x.toString(16).padStart(2,'0')).join('');localStorage.setItem('t2s_device_id',id);}return id;}
@@ -337,6 +436,16 @@ function onMobileKey(e){if(e.key==='Enter')checkMobile();}
 // (both now admin-only — review item 2). Returns only {exists, memberId, disabled, hasPin} —
 // never a raw row, never another member's data. crossDeviceSessionId is no longer needed:
 // /verify-pin resolves the cross-device fallback itself, server-side.
+function _openApplyScreen(inp,prefillMsg){
+  currentUnregisteredMobile=inp;
+  document.getElementById('reg-mobile-display').textContent=inp;
+  document.getElementById('reg-name-input').value='';
+  document.getElementById('reg-consent-check').checked=false;
+  document.getElementById('reg-submit-btn').disabled=true;document.getElementById('reg-submit-btn').style.opacity='0.5';
+  const rm=document.getElementById('reg-msg');
+  if(prefillMsg){rm.style.display='block';rm.style.color='#d97706';rm.textContent=prefillMsg;}else{rm.style.display='none';}
+  showScreen('screen-intro');
+}
 async function checkMobile(){
   const inp=document.getElementById('mobile-input').value.trim();
   const errEl=document.getElementById('mobile-err');errEl.classList.remove('show');
@@ -346,10 +455,45 @@ async function checkMobile(){
     const mobile='+91'+inp;
     const res=await fetch(_PROD_PROXY.replace('/prod-sb','/check-mobile'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mobile,device_id:getDeviceId()})});
     const d=await res.json();
-    if(!d.exists){errEl.textContent='This number is not registered. Contact @tusharview on Telegram to join.';errEl.classList.add('show');showLoading(false);document.getElementById('mobile-btn').disabled=false;return;}
+    // checkpoint stage1_core_request_port (2026-12-05) — a number /check-mobile doesn't
+    // recognize now leads to the apply-for-free-access screen instead of a dead end, matching
+    // UAT's login_uat.html behavior (member.exists===false → screen-intro). Previously this
+    // was always a dead end ("not registered, contact @tusharview") — intentional change, the
+    // whole point of this checkpoint.
+    if(!d.exists){showLoading(false);document.getElementById('mobile-btn').disabled=false;_openApplyScreen(inp,null);return;}
     if(d.disabled){errEl.textContent='Your account is suspended. Contact @tusharview on Telegram.';errEl.classList.add('show');showLoading(false);document.getElementById('mobile-btn').disabled=false;return;}
-    currentMobile=mobile;currentMember={id:d.memberId};localStorage.setItem('t2s_mobile',inp);localStorage.setItem('t2s_member_id',d.memberId);showLoading(false);
+    // checkpoint stage1_core_request_port (2026-12-05) — additional lookup, ADDITIVE only:
+    // /check-mobile above is untouched and still gates exists/disabled/hasPin exactly as
+    // before. This second call only adds the tier/free_access data needed for the new
+    // apply-flow branching. Fails OPEN to the pre-existing paid/approved-member behavior (go
+    // straight to PIN/setup) on any lookup failure — this is a functional-routing decision,
+    // not a security gate (PIN verification itself is unaffected either way), so failing open
+    // here never lets anyone bypass anything they couldn't already bypass.
+    const resolved=await _p4('/prod-resolve-member',{member_id:d.memberId});
+    const hasFreeAccessInfo=resolved&&resolved.exists;
+    const tier=hasFreeAccessInfo?resolved.tier:'paid';
+    const freeAccess=hasFreeAccessInfo?resolved.free_access:true;
+    const freeAccessBlocked=hasFreeAccessInfo?resolved.free_access_blocked:false;
+    if(tier!=='paid'&&!freeAccess){
+      if(freeAccessBlocked){errEl.textContent='Your access has been blocked. Contact @tusharview on Telegram.';errEl.classList.add('show');showLoading(false);document.getElementById('mobile-btn').disabled=false;return;}
+      const latestReq=await _p4('/prod-access-request-status',{member_id:d.memberId});
+      const reqStatus=latestReq&&latestReq.exists?latestReq.status:null;
+      if(reqStatus==='pending'){
+        localStorage.setItem('t2s_mode','free');showLoading(false);document.getElementById('mobile-btn').disabled=false;showScreen('screen-pending');return;
+      }
+      if(reqStatus==='rejected'&&latestReq.last_rejected_at&&new Date()<new Date(new Date(latestReq.last_rejected_at).getTime()+24*3600000)){
+        errEl.textContent='Please wait 24 hours after rejection before applying again.';errEl.classList.add('show');showLoading(false);document.getElementById('mobile-btn').disabled=false;return;
+      }
+      if(reqStatus==='blocked'&&latestReq.block_reason!=='inactivity'&&latestReq.block_reason!=='removed'){
+        errEl.textContent='Your account is blocked. Contact @tusharview on Telegram.';errEl.classList.add('show');showLoading(false);document.getElementById('mobile-btn').disabled=false;return;
+      }
+      showLoading(false);document.getElementById('mobile-btn').disabled=false;
+      _openApplyScreen(inp,reqStatus==='rejected'?'Your previous request was not approved. You may apply again.':null);
+      return;
+    }
+    currentMobile=mobile;currentMember={id:d.memberId,tier,freeAccess};localStorage.setItem('t2s_mobile',inp);localStorage.setItem('t2s_member_id',d.memberId);showLoading(false);
     crossDeviceSessionId=null;
+    if(freeAccess&&tier!=='paid'){localStorage.setItem('t2s_mode','free');}
     if(d.hasPin){if(await checkLock()){showScreen('screen-pin');return;}showScreen('screen-pin');}else{showScreen('screen-setup');}
   }catch(e){errEl.textContent='Unable to verify. Check your connection and try again.';errEl.classList.add('show');showLoading(false);document.getElementById('mobile-btn').disabled=false;}
 }
@@ -369,7 +513,14 @@ async function verifyPin(){
     const res=await fetch(_PROD_PROXY.replace('/prod-sb','/verify-pin'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({member_id:currentMember.id,device_id:did,pin:pinBuffer})});
     const d=await res.json();
     if(d.success){
-      failedAttempts=0;localStorage.removeItem('t2s_lock_until');localStorage.setItem('t2s_last_login',Date.now().toString());localStorage.setItem('t2s_mode','paid');
+      failedAttempts=0;localStorage.removeItem('t2s_lock_until');localStorage.setItem('t2s_last_login',Date.now().toString());
+      // checkpoint stage1_core_request_port (2026-12-05) — was an unconditional 'paid', which
+      // silently erased checkMobile()'s correct 'free' flag for an approved free-tier member the
+      // moment PIN verification succeeded (currentMember carries the resolved tier/freeAccess
+      // from checkMobile() when that path set it; any other entry point, e.g. the cross-device
+      // resume path at line ~565, never carries this info and correctly falls back to 'paid',
+      // matching the exact prior behavior there).
+      localStorage.setItem('t2s_mode',(currentMember&&currentMember.freeAccess===true&&currentMember.tier&&currentMember.tier!=='paid')?'free':'paid');
       if(d.sessionToken)localStorage.setItem('t2s_member_token',d.sessionToken);
       showLoading(false);window.location.href=MAIN_APP_URL;
     }else if(d.disabled){
@@ -405,7 +556,12 @@ async function processSetupPin(){
       const d=await res.json();
       if(!d.success){showLoading(false);document.getElementById('setup-err').textContent='Failed to save PIN. Please try again.';setupBuffer='';setupFirstPin='';setupStep=1;updateDots('','sd');return;}
       if(d.sessionToken)localStorage.setItem('t2s_member_token',d.sessionToken);
-      localStorage.setItem('t2s_last_login',Date.now().toString());localStorage.setItem('t2s_mode','paid');showLoading(false);toast('✓ PIN set! Welcome to Trade2Spend.');setTimeout(()=>{window.location.href=MAIN_APP_URL;},800);
+      localStorage.setItem('t2s_last_login',Date.now().toString());
+      // checkpoint stage1_core_request_port (2026-12-05) — same fix as verifyPin() above: don't
+      // blindly erase a correctly-set 'free' flag for an approved free-tier member setting up
+      // their PIN for the first time.
+      localStorage.setItem('t2s_mode',(currentMember&&currentMember.freeAccess===true&&currentMember.tier&&currentMember.tier!=='paid')?'free':'paid');
+      showLoading(false);toast('✓ PIN set! Welcome to Trade2Spend.');setTimeout(()=>{window.location.href=MAIN_APP_URL;},800);
     }catch(e){showLoading(false);document.getElementById('setup-err').textContent='Failed to save PIN. Check connection.';setupBuffer='';setupFirstPin='';setupStep=1;updateDots('','sd');}
   }
 }
