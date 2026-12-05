@@ -1819,7 +1819,13 @@ async function loadAccessRequests(statusFilter = 'pending') {
   list.innerHTML = '<div style="color:var(--muted);font-size:13px;text-align:center;padding:16px;">Loading…</div>';
   try {
     const qFilter = statusFilter === 'all' ? '' : `&status=eq.${statusFilter}`;
-    const reqs = await sbGet(`access_requests?select=id,member_id,name,device_id,device_type,created_at,status,reviewed_at,block_reason,members(mobile,name,tier,free_access,free_access_blocked)${qFilter}&order=created_at.desc&limit=50`);
+    // checkpoint stage1_core_request_port (2026-12-05, live-incident fix) — Production's
+    // access_requests table has more than one foreign key relationship to members (unlike
+    // sessions->members above, which only has one), so the plain `members(...)` embed was
+    // ambiguous (PostgREST error PGRST201, hit live in testing). `members!member_id(...)`
+    // tells PostgREST exactly which relationship to use via the actual FK column, without
+    // needing to know its generated constraint name.
+    const reqs = await sbGet(`access_requests?select=id,member_id,name,device_id,device_type,created_at,status,reviewed_at,block_reason,members!member_id(mobile,name,tier,free_access,free_access_blocked)${qFilter}&order=created_at.desc&limit=50`);
     if (gen !== _faReqGen) return;
     if (!reqs.length) { list.innerHTML = '<div style="color:var(--muted);font-size:12px;text-align:center;padding:12px;">No requests found.</div>'; return; }
 
