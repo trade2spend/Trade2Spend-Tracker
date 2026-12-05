@@ -2359,7 +2359,15 @@
             const method = m.toUpperCase();
             const isPostsGet = /^posts(\?|$)/.test(path) && method === 'GET';
             const isMemberOwnedTable = /^(push_subscriptions|read_receipts)(\?|$)/.test(path)
-                || (/^post_shares(\?|$)/.test(path) && method !== 'GET'); // post_shares GET (the anonymous like-count aggregate) deliberately excluded
+                || (/^post_shares(\?|$)/.test(path) && method !== 'GET') // post_shares GET (the anonymous like-count aggregate) deliberately excluded
+                // FIX 2026-12-05 — the member's own tier/is_admin/status/tour_completed lookups
+                // (fetchMarketPreview/fetchTrades/buildTradeAlertCard's caller/fetchUpdates/
+                // initApp/initTour/_closeTour) used to go through /prod-sb with the legacy
+                // secret; now that /prod-sb correctly requires a proven admin token for
+                // `members`, these move here instead, same as every other member-owned table —
+                // own row only, exactly these 2 shapes, enforced server-side.
+                || (/^members\?id=eq\.[^&]+&select=/.test(path) && method === 'GET')
+                || (/^members\?id=eq\.[^&]+$/.test(path) && method === 'PATCH');
             const useMemberSb = isPostsGet || isMemberOwnedTable;
             const memberToken = useMemberSb ? localStorage.getItem('t2s_member_token') : null;
             const url = useMemberSb ? _MEMBER_SB_PROXY : _PROD_PROXY;
