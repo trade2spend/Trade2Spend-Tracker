@@ -6628,11 +6628,22 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
   }
 
   // CORS preflight for PWA requests
+  // checkpoint stage1_live_incident_fix (2026-12-05) — this handler matches ANY OPTIONS
+  // request for ANY path, and it runs before every path-specific OPTIONS handler later in
+  // this file (at least 10 of them), so none of those ever actually execute — this one's own
+  // header list is the only one that ever takes effect, for every route. It predates
+  // x-t2s-admin-token (added 2026-11-28, only ever actually sent by a live client starting
+  // with this morning's Release 1 deploy) and was never updated to include it, so the admin
+  // app's /prod-sb calls (the only caller that sends this specific header — every other route
+  // either needs no custom header beyond Content-Type, or needs x-t2s-secret/x-t2s-uat/
+  // x-t2s-prod, already listed below) were silently blocked by the browser's own CORS check
+  // before ever reaching the server, surfacing as "Failed to fetch" client-side with nothing
+  // to see server-side. Root-caused live, 2026-12-05 — not introduced by today's Stage 1 work.
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, x-t2s-secret, x-t2s-uat, x-t2s-prod'
+      'Access-Control-Allow-Headers': 'Content-Type, x-t2s-secret, x-t2s-uat, x-t2s-prod, x-t2s-admin-token'
     });
     res.end();
     return;
