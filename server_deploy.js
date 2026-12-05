@@ -830,13 +830,25 @@ async function sbFetch(path, opts = {}) {
 // normal, safe field (new members are never admin by default). The block below
 // checks the VALUE is `true`, not merely that the key is present, specifically so
 // that safe call doesn't get wrongly blocked too.
+// checkpoint stage1_core_request_port (2026-12-05) — 'members' gained POST: found while
+// building this checkpoint that the admin PWA's existing "Add Member" button (Trading_Bot/
+// index.html addMember(), live since before this session) calls sbProxy('members','POST',...)
+// but POST was never in this list — confirmed via the Oct 20/21 deploy comments above, which
+// only ever added POST to 'posts', never 'members'. This means Add Member has been silently
+// returning 403 since that hardening. Fixing it here since it's the exact line already being
+// touched for this checkpoint; flagged separately to Tushar, not silently bundled. 3 new
+// tables added for the Requests/Members/Devices admin tabs being ported from UAT this same
+// checkpoint — same admin-token gate as members/sessions (see isAdminCaller check below).
 const PROD_SB_RULES = {
-  members:            ['GET', 'PATCH'],
+  members:            ['GET', 'PATCH', 'POST'],
   sessions:           ['GET', 'PATCH', 'POST'],
   posts:              ['GET', 'PATCH', 'POST'],
   post_shares:        ['GET', 'POST', 'DELETE'],
   push_subscriptions: ['GET', 'POST', 'DELETE'],
   read_receipts:      ['GET', 'POST'],
+  access_requests:    ['GET', 'PATCH'],
+  audit_log:          ['GET', 'POST'],
+  device_blocks:      ['GET', 'POST', 'DELETE'],
 };
 // checkpoint uat_door3_posts_admin_sb (2026-11-24) — UAT_SB_RULES removed along with /uat-sb
 // itself; admin_uat.html's posts calls now go through /uat-admin-sb's own rules (_UAT_ADMIN_RULES
@@ -6627,81 +6639,23 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
   }
 
   // ── FREE ACCESS REQUEST SYSTEM ───────────────────────────────────────────────
-
-  // Submit a free-access request — POST /submit-access-request
-  if (req.method === 'POST' && urlPath === '/submit-access-request') {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Content-Type', 'application/json');
-    let rawBody = '';
-    req.on('data', c => rawBody += c);
-    req.on('end', async () => {
-      try {
-        const { memberId, name, deviceId, deviceType, consentText } = JSON.parse(rawBody || '{}');
-        if (!memberId || !consentText) { res.writeHead(400); res.end(JSON.stringify({ ok: false, error: 'memberId and consentText required' })); return; }
-
-        // Validate member exists and is enabled
-        const members = await sbFetch(`members?id=eq.${memberId}&select=id,mobile,name,status,free_access,free_access_blocked,tier`, { method: 'GET' });
-        if (!members || !members.length) { res.writeHead(404); res.end(JSON.stringify({ ok: false, error: 'Member not found' })); return; }
-        const member = members[0];
-        if (member.status === 'disabled') { res.writeHead(403); res.end(JSON.stringify({ ok: false, error: 'Your account is disabled' })); return; }
-        if (member.free_access === true) { res.writeHead(409); res.end(JSON.stringify({ ok: false, error: 'You already have free access' })); return; }
-        if (member.free_access_blocked === true) { res.writeHead(403); res.end(JSON.stringify({ ok: false, error: 'You are blocked from requesting access. Contact @tusharview.' })); return; }
-
-        // Check feature flag
-        const flags = await sbFetch(`feature_flags?key=eq.free_access_requests_enabled&select=value`, { method: 'GET' });
-        if (flags && flags[0] && flags[0].value === false) { res.writeHead(403); res.end(JSON.stringify({ ok: false, error: 'Free access requests are currently disabled' })); return; }
-
-        // Check for existing pending request or 24h rejection cooldown
-        const existing = await sbFetch(`access_requests?member_id=eq.${memberId}&order=created_at.desc&limit=1&select=id,status,last_rejected_at`, { method: 'GET' });
-        if (existing && existing.length) {
-          const last = existing[0];
-          if (last.status === 'pending') { res.writeHead(409); res.end(JSON.stringify({ ok: false, error: 'You already have a pending request' })); return; }
-          if (last.status === 'rejected' && last.last_rejected_at) {
-            const hoursSince = (Date.now() - new Date(last.last_rejected_at).getTime()) / 3_600_000;
-            if (hoursSince < 24) {
-              const retryAfter = new Date(new Date(last.last_rejected_at).getTime() + 24 * 3_600_000).toISOString();
-              res.writeHead(429); res.end(JSON.stringify({ ok: false, error: 'Please wait 24 hours before re-applying', retry_after: retryAfter })); return;
-            }
-          }
-        }
-
-        // Update member name if provided and different
-        const cleanName = (name || '').trim();
-        if (cleanName && cleanName !== member.name) {
-          await sbFetch(`members?id=eq.${memberId}`, { method: 'PATCH', body: JSON.stringify({ name: cleanName }) });
-        }
-
-        // Create the access request
-        const newReq = await sbFetch('access_requests', { method: 'POST', body: JSON.stringify({ member_id: memberId, status: 'pending' }) });
-        const requestId = newReq && newReq[0] ? newReq[0].id : 'unknown';
-
-        // Log consent (permanent record)
-        await sbFetch('consent_audit_log', { method: 'POST', body: JSON.stringify({
-          member_id: memberId, request_id: requestId, member_name: cleanName || member.name || 'Unknown',
-          consent_text: consentText, device_id: deviceId || '', device_type: deviceType || 'web'
-        }) });
-
-        // Notify Tushar via Telegram with inline action buttons
-        const memberDisplay = member.mobile || memberId.slice(0, 8);
-        const memberName = cleanName || member.name || 'Unknown';
-        const istNow = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
-        await tgSend(
-          `📥 <b>Free Access Request</b>\n\nMember: <code>${memberDisplay}</code>\nName: <b>${memberName}</b>\nRequested: ${istNow}\n\nTap to action 👇`,
-          { inline_keyboard: [[
-            { text: '✅ Approve', callback_data: `approve_req_${requestId}` },
-            { text: '❌ Reject',  callback_data: `reject_req_${requestId}` },
-            { text: '🚫 Block',   callback_data: `block_req_${requestId}` }
-          ]] }
-        );
-
-        res.writeHead(200); res.end(JSON.stringify({ ok: true, requestId, status: 'pending' }));
-      } catch (e) {
-        console.error('/submit-access-request error:', e.message);
-        res.writeHead(500); res.end(JSON.stringify({ ok: false, error: e.message }));
-      }
-    });
-    return;
-  }
+  // checkpoint stage1_core_request_port (2026-12-05): the old POST /submit-access-request
+  // route (client-known-memberId shape, feature_flags/free_access inline checks, Telegram
+  // notify WITH inline approve/reject/block buttons) is retired here — confirmed zero real
+  // callers anywhere in the project before removal. Replaced by POST /prod-submit-access-request
+  // above (mobile-based, auto-creates the member, UAT's already-tested canonical validation
+  // order: device-block → rate-limit → member lookup/create → status/cooldown checks →
+  // consent-before-request). Two intentional behavior differences from the old route, not
+  // carried over because UAT's tested version doesn't have them either — flagged, not
+  // silently dropped: (1) no feature_flags.free_access_requests_enabled kill-switch check,
+  // (2) no explicit "you already have free_access" short-circuit (a member with free_access
+  // already true can still submit; the admin Requests tab simply won't show anything
+  // inconsistent since approval only ever sets free_access=true, already true stays true).
+  //
+  // PATCH /access-requests/:id below is UNCHANGED — trading_bot_v8.py calls it directly
+  // (3 call sites, Trading_Bot/trading_bot_v8.py:832,850,865) and nothing in this checkpoint
+  // depends on or conflicts with it. The new admin Requests tab writes access_requests
+  // directly via /prod-sb instead of this route.
 
   // Update access request (admin) — PATCH /access-requests/:id
   if (req.method === 'PATCH' && urlPath.startsWith('/access-requests/')) {
@@ -7314,6 +7268,169 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
     return;
   }
 
+  // ── PRODUCTION ACCESS-REQUEST DOORS (checkpoint stage1_core_request_port, 2026-12-05) ───
+  // Port of UAT's _P4_ROUTES family (above), same logic, same validation, same regexes
+  // (_UAT_UUID_RE etc. are generic, not UAT-database-specific — reused as-is), only the
+  // Supabase target differs (sbFetch, Production's DB, not sbFetchUat). Replaces the old
+  // POST /submit-access-request (zero real callers anywhere in the project — confirmed by
+  // exhaustive grep across index.html/login.html/Trading_Bot/index.html/trading_bot_v8.py
+  // before removal below) with the single, already-tested canonical submission flow. The
+  // old PATCH /access-requests/:id route and its Telegram-callback (handleCallback) are
+  // deliberately NOT touched by this checkpoint — trading_bot_v8.py calls that route
+  // directly (3 call sites) and nothing here depends on or conflicts with it; the new
+  // in-app admin Requests tab writes access_requests directly via /prod-sb instead.
+  const _PROD_P4_ROUTES = ['/prod-resolve-member', '/prod-lock-status', '/prod-access-request-status', '/prod-submit-access-request'];
+  if (req.method === 'OPTIONS' && _PROD_P4_ROUTES.includes(urlPath)) {
+    res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type' });
+    res.end(); return;
+  }
+  if (req.method === 'POST' && _PROD_P4_ROUTES.includes(urlPath)) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    if (!_phase4RateOk(req)) {
+      res.writeHead(429, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Too many requests. Please wait a few minutes.' }));
+      return;
+    }
+    if (!SB_KEY) {
+      res.writeHead(503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'SUPABASE_KEY not set on server' })); return;
+    }
+    let pBody = '';
+    req.on('data', c => { pBody += c; if (pBody.length > 8192) req.destroy(); });
+    req.on('end', async () => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      try {
+        const parsed = JSON.parse(pBody || '{}');
+
+        // ── POST /prod-resolve-member {mobile?, member_id?} ────────────────────────────────
+        if (urlPath === '/prod-resolve-member') {
+          const mobileIn = String(parsed.mobile || '');
+          const memberIdIn = String(parsed.member_id || '');
+          if (!mobileIn && !memberIdIn) { res.end(JSON.stringify({ exists: false })); return; }
+          let q;
+          if (memberIdIn) {
+            if (!_UAT_UUID_RE.test(memberIdIn)) { res.end(JSON.stringify({ exists: false })); return; }
+            q = `members?id=eq.${memberIdIn}&select=id,mobile,status,tier,is_admin,pin_hash,free_access,free_access_blocked,tour_completed`;
+          } else {
+            if (!/^\+91\d{10}$/.test(mobileIn)) { res.end(JSON.stringify({ exists: false })); return; }
+            q = `members?mobile=eq.${encodeURIComponent(mobileIn)}&select=id,mobile,status,tier,is_admin,pin_hash,free_access,free_access_blocked,tour_completed`;
+          }
+          const members = await sbFetch(q, { method: 'GET' });
+          if (!Array.isArray(members) || !members.length) { res.end(JSON.stringify({ exists: false })); return; }
+          const m = members[0];
+          res.end(JSON.stringify({ exists: true, id: m.id, mobile: m.mobile, status: m.status, tier: m.tier, is_admin: m.is_admin, pin_hash: !!m.pin_hash, free_access: m.free_access, free_access_blocked: m.free_access_blocked, tour_completed: !!m.tour_completed }));
+          return;
+        }
+
+        // ── POST /prod-lock-status {member_id, device_id} ──────────────────────────────────
+        if (urlPath === '/prod-lock-status') {
+          const memberId = String(parsed.member_id || '');
+          const deviceId = String(parsed.device_id || '');
+          if (!_UAT_UUID_RE.test(memberId) || !deviceId) { res.end(JSON.stringify({ session_exists: false, locked: false })); return; }
+          const rows = await sbFetch(`sessions?member_id=eq.${memberId}&device_id=eq.${encodeURIComponent(deviceId)}&select=locked_until`, { method: 'GET' });
+          if (!Array.isArray(rows) || !rows.length) { res.end(JSON.stringify({ session_exists: false, locked: false })); return; }
+          const lockedUntil = rows[0].locked_until;
+          const isLocked = !!(lockedUntil && new Date(lockedUntil) > new Date());
+          res.end(JSON.stringify({ session_exists: true, locked: isLocked, locked_until: isLocked ? lockedUntil : null }));
+          return;
+        }
+
+        // ── POST /prod-access-request-status {member_id} ───────────────────────────────────
+        if (urlPath === '/prod-access-request-status') {
+          const memberId = String(parsed.member_id || '');
+          if (!_UAT_UUID_RE.test(memberId)) { res.end(JSON.stringify({ exists: false })); return; }
+          const rows = await sbFetch(`access_requests?member_id=eq.${memberId}&order=created_at.desc&limit=1&select=status,block_reason,last_rejected_at,reviewed_at,name`, { method: 'GET' });
+          if (!Array.isArray(rows)) { res.end(JSON.stringify({ exists: false, error: true })); return; }
+          if (!rows.length) { res.end(JSON.stringify({ exists: false })); return; }
+          const r = rows[0];
+          let deviceIds = [], deviceIdsError = false;
+          try {
+            const devRows = await sbFetch(`access_requests?member_id=eq.${memberId}&select=device_id`, { method: 'GET' });
+            if (Array.isArray(devRows)) deviceIds = devRows.map(d => d.device_id).filter(Boolean);
+            else deviceIdsError = true;
+          } catch (e) { deviceIdsError = true; }
+          res.end(JSON.stringify({ exists: true, status: r.status, block_reason: r.block_reason, last_rejected_at: r.last_rejected_at, reviewed_at: r.reviewed_at, name: r.name, device_ids: deviceIds, device_ids_error: deviceIdsError }));
+          return;
+        }
+
+        // ── POST /prod-submit-access-request {mobile, name, consent_text, device_id, device_type} ──
+        // Same canonical validation as /uat-submit-access-request: device-block check, 24h/3-req
+        // rate limit by device, member auto-create by mobile, pending/cooldown/blocked checks,
+        // consent written before the request (fails closed if the consent write fails).
+        if (urlPath === '/prod-submit-access-request') {
+          const mobile = String(parsed.mobile || '');
+          const name = String(parsed.name || '').trim();
+          const consentText = String(parsed.consent_text || '').trim();
+          const deviceId = String(parsed.device_id || '');
+          const deviceType = String(parsed.device_type || '') === 'mobile' ? 'mobile' : 'desktop';
+          if (!/^\+91\d{10}$/.test(mobile) || !name || !consentText || !deviceId) { res.end(JSON.stringify({ success: false })); return; }
+
+          // checkpoint stage1_core_request_port (2026-12-05, Codex-found) — scoped to
+          // scope=eq.requests explicitly. UAT's own source route has this same unscoped
+          // lookup, but Production's device_blocks table will later also hold scope='app'
+          // (24h activity-abuse) blocks, a later stage's feature — those must never affect
+          // request submission, so this stays request-scope-only even though UAT doesn't.
+          const devBlocks = await sbFetch(`device_blocks?device_id=eq.${encodeURIComponent(deviceId)}&scope=eq.requests&select=blocked_until`, { method: 'GET' });
+          if (!Array.isArray(devBlocks)) { res.end(JSON.stringify({ success: false })); return; }
+          if (devBlocks.some(b => b.blocked_until === null || new Date(b.blocked_until) > new Date())) {
+            res.end(JSON.stringify({ success: false, deviceBlocked: true })); return;
+          }
+
+          const rlSince = new Date(Date.now() - 24 * 3600000).toISOString();
+          const recent = await sbFetch(`access_requests?device_id=eq.${encodeURIComponent(deviceId)}&created_at=gte.${encodeURIComponent(rlSince)}&select=id`, { method: 'GET' });
+          if (!Array.isArray(recent)) { res.end(JSON.stringify({ success: false })); return; }
+          if (recent.length >= 3) { res.end(JSON.stringify({ success: false, rateLimited: true })); return; }
+
+          let memberId;
+          const existingMembers = await sbFetch(`members?mobile=eq.${encodeURIComponent(mobile)}&select=id,status`, { method: 'GET' });
+          if (!Array.isArray(existingMembers)) { res.end(JSON.stringify({ success: false })); return; }
+          if (existingMembers.length) {
+            if (existingMembers[0].status === 'disabled') { res.end(JSON.stringify({ success: false, disabled: true })); return; }
+            memberId = existingMembers[0].id;
+          } else {
+            const created = await sbFetch('members', { method: 'POST', body: JSON.stringify({ mobile, name, tier: 'free', status: 'enabled' }) });
+            if (!Array.isArray(created) || !created.length) { res.end(JSON.stringify({ success: false })); return; }
+            memberId = created[0].id;
+          }
+
+          const latest = await sbFetch(`access_requests?member_id=eq.${memberId}&order=created_at.desc&limit=1&select=status,block_reason,last_rejected_at`, { method: 'GET' });
+          if (!Array.isArray(latest)) { res.end(JSON.stringify({ success: false })); return; }
+          if (latest.length) {
+            const lr = latest[0];
+            if (lr.status === 'pending') { res.end(JSON.stringify({ success: false, alreadyPending: true, member_id: memberId })); return; }
+            if (lr.status === 'rejected' && lr.last_rejected_at && new Date() < new Date(new Date(lr.last_rejected_at).getTime() + 24 * 3600000)) {
+              res.end(JSON.stringify({ success: false, rejectedCooldown: true })); return;
+            }
+            if (lr.status === 'blocked' && lr.block_reason !== 'inactivity' && lr.block_reason !== 'removed') {
+              res.end(JSON.stringify({ success: false, blocked: true })); return;
+            }
+          }
+
+          const consentWrite = await sbFetch('audit_log', { method: 'POST', body: JSON.stringify({ event_type: 'sebi_consent', member_id: memberId, device_id: deviceId, device_type: deviceType, event_data: { consent_text: consentText, name, mobile } }) });
+          if (!Array.isArray(consentWrite) || !consentWrite.length) { res.end(JSON.stringify({ success: false })); return; }
+
+          const reqWrite = await sbFetch('access_requests', { method: 'POST', body: JSON.stringify({ member_id: memberId, name, consent_text: consentText, device_id: deviceId, device_type: deviceType, consented_at: new Date().toISOString(), status: 'pending' }) });
+          if (!Array.isArray(reqWrite) || !reqWrite.length) { res.end(JSON.stringify({ success: false })); return; }
+
+          // checkpoint stage1_core_request_port (2026-12-05, Tushar's explicit decision) —
+          // outbound Telegram heads-up only, NO inline keyboard. Approval happens exclusively
+          // in-app (admin Requests tab) now; Telegram is never the inbound approval path.
+          const istNow = new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' });
+          await tgSend(`📥 <b>Free Access Request</b>\n\nMobile: <code>${mobile}</code>\nName: <b>${name}</b>\nRequested: ${istNow}\n\nOpen the admin app's Requests tab to review.`);
+
+          res.end(JSON.stringify({ success: true, member_id: memberId }));
+          return;
+        }
+
+        res.end(JSON.stringify({ success: false }));
+      } catch (e) {
+        console.error('[prod-access-request]', e.message);
+        try { res.end(JSON.stringify({ success: false })); } catch {}
+      }
+    });
+    return;
+  }
+
   // ── UAT ACTIVITY ROUTES (checkpoint activity_stage2, 2026-11-12) ────────────────────────
   // POST /uat-track-event and POST /uat-visitor-ping. UAT DB only (via _uatActivity). Fail
   // closed (503) if the UAT private key is not set. The shared /track-event is untouched.
@@ -7753,7 +7870,11 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
         // use (Manage tab, analytics, session cleanup on removal) is unaffected since it already
         // sends the real admin token via sbProxy()'s own new header.
         const _tableForAdminGate = _sbProxyTable(path);
-        if ((_tableForAdminGate === 'members' || _tableForAdminGate === 'sessions') && !isAdminCaller) {
+        // checkpoint stage1_core_request_port (2026-12-05) — widened to also cover
+        // access_requests/audit_log/device_blocks, the 3 tables newly added to PROD_SB_RULES
+        // above for the ported admin Requests/Members/Devices tabs. Same treatment as
+        // members/sessions: admin-only, every method, no legacy-secret-alone fallback.
+        if (['members', 'sessions', 'access_requests', 'audit_log', 'device_blocks'].includes(_tableForAdminGate) && !isAdminCaller) {
           res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return;
         }
         // FIX 2026-11-29 (Tushar's acceptance-review decision, closed now rather than deferred
