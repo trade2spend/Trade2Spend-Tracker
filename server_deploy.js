@@ -876,6 +876,156 @@ function _sbProxyBlocksSensitiveFields(path, method, bodyStr) {
   } catch { return false; }
 }
 
+// ── PRIORITY A — PRODUCTION SECURITY (isolated candidate work, checkpoint wp3_priority_a,
+// 2026-11-28) ─────────────────────────────────────────────────────────────────────────────
+// New, production-scoped constructs. Kept entirely separate from the UAT equivalents above
+// (own token maps, own helper names) per this project's standing environment-isolation rule —
+// never share in-memory state between UAT and production, even though sharing the UAT token
+// maps would likely work functionally (random tokens from two different Supabase projects are
+// astronomically unlikely to collide). See TRADE2SPEND_WP3_SECURITY_REPORT.md for the full plan.
+
+// Member session token for PRODUCTION members — parallel to _issueMemberToken/_validateMemberToken
+// above (which are UAT's). Issued only by the new /verify-pin or /setup-pin routes below — the
+// ONLY place a caller's claimed member_id is checked against a real credential (the PIN).
+const _prodMemberSessionTokens = new Map(); // token -> { memberId, deviceId, tier, isAdmin, freeAccess, expiresAt }
+const _prodMemberDeviceTokens  = new Map(); // deviceId -> token (reverse index, mirrors admin/UAT-member pattern)
+const PROD_MEMBER_TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // matches the UAT member token's TTL choice
+
+function _issueProdMemberToken(memberId, deviceId, tier, isAdmin, freeAccess) {
+  const old = _prodMemberDeviceTokens.get(deviceId);
+  if (old) _prodMemberSessionTokens.delete(old);
+  const token = crypto.randomBytes(24).toString('hex');
+  _prodMemberSessionTokens.set(token, { memberId, deviceId, tier, isAdmin: !!isAdmin, freeAccess: !!freeAccess, expiresAt: Date.now() + PROD_MEMBER_TOKEN_TTL_MS });
+  _prodMemberDeviceTokens.set(deviceId, token);
+  return token;
+}
+function _validateProdMemberToken(token) {
+  if (!token) return null;
+  const entry = _prodMemberSessionTokens.get(token);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) { _prodMemberSessionTokens.delete(token); _prodMemberDeviceTokens.delete(entry.deviceId); return null; }
+  return entry;
+}
+
+// Production port of UAT's checkpoint session_24h (_uatFreshActiveSessions) — ported, not
+// reinvented: a device counts toward the 2-device limit only if used in the last 24 hours
+// (Production's member token also lasts 24h, matching PROD_MEMBER_TOKEN_TTL_MS above, so an
+// older device cannot still be in a usable login state). Older "active" rows for this member
+// are marked inactive first (best effort; if that fails, they are still not counted below).
+async function _prodFreshActiveSessions(memberId) {
+  const cutoff = encodeURIComponent(new Date(Date.now() - 24 * 3600000).toISOString());
+  try { await sbFetch(`sessions?member_id=eq.${memberId}&is_active=eq.true&or=(last_active.lt.${cutoff},last_active.is.null)`, { method: 'PATCH', body: JSON.stringify({ is_active: false }), headers: { 'Prefer': 'return=minimal' } }); } catch (e) {}
+  return sbFetch(`sessions?member_id=eq.${memberId}&is_active=eq.true&last_active=gte.${cutoff}&select=id`);
+}
+
+// checkpoint device_limit_atomic (2026-12-04) — serializes the entire
+// "count active sessions -> write this device's row -> recount -> evict if
+// over limit" sequence per member_id, closing the concurrent-request race
+// Codex found (fullscope_2device, round 2 BLOCKER): two overlapping
+// requests for the same member could each read a stale active-session
+// count before either had written, letting both pass and leaving 3+
+// devices active. This server runs as a single Node.js process (no
+// cluster/worker_threads anywhere in this file; PM2 confirmed fork mode,
+// 1 instance, 2026-12-04) so a plain in-process async queue, keyed by
+// member_id, is sufficient to make this fully atomic -- no new database
+// object, no SQL migration. Different members never block each other.
+// Separate locks for UAT and Production: member_id comes from two
+// different Supabase projects and must never share a namespace, even
+// though both routes live in this one file.
+function _makeMemberDeviceLock() {
+  const locks = new Map(); // memberId -> tail Promise of the lock queue
+  return function withLock(memberId, fn) {
+    const prior = locks.get(memberId) || Promise.resolve();
+    const settled = prior.then(fn, fn);
+    const tail = settled.then(() => {}, () => {});
+    locks.set(memberId, tail);
+    tail.finally(() => { if (locks.get(memberId) === tail) locks.delete(memberId); });
+    return settled;
+  };
+}
+const withUatMemberDeviceLock = _makeMemberDeviceLock();
+const withProdMemberDeviceLock = _makeMemberDeviceLock();
+
+// Same "fresh entitlement" pattern as _memberIsUnlockedViewer/_freshEntitlement above, but
+// reading PRODUCTION's own members table via sbFetch (never sbFetchUat).
+const _prodFreshEntitlementCache = new Map();
+const PROD_FRESH_ENTITLEMENT_TTL_MS = 15000;
+async function _prodFreshEntitlement(memberId) {
+  const hit = _prodFreshEntitlementCache.get(memberId);
+  if (hit && Date.now() - hit.at < PROD_FRESH_ENTITLEMENT_TTL_MS) return hit;
+  const rows = await sbFetch(`members?id=eq.${memberId}&select=tier,free_access,is_admin`);
+  const result = { data: (rows && rows[0]) || null, at: Date.now() };
+  _prodFreshEntitlementCache.set(memberId, result);
+  return result;
+}
+async function _prodMemberIsUnlockedViewer(entry) {
+  if (!entry) return false;
+  let fresh;
+  // FIX 2026-11-29 (review item 3): the lookup failing must NEVER fall back to the token's own
+  // (possibly stale) entitlement snapshot — that was fail-OPEN (a member whose access was
+  // revoked since their token was issued would still see paid content if the live check merely
+  // errored). Any lookup failure now denies paid content outright, same as a genuine "member not
+  // found" result. The only thing this costs is a rare extra redacted response during a real
+  // Supabase outage — never incorrectly granted content.
+  try { fresh = await _prodFreshEntitlement(entry.memberId); }
+  catch (e) { console.error('[prodsb] _prodFreshEntitlement lookup failed — failing CLOSED (redacted), not falling back to the token\'s stale snapshot', e.message); return false; }
+  if (!fresh.data) return false; // member row not found — fail CLOSED
+  return !!(fresh.data.is_admin || fresh.data.tier === 'paid' || fresh.data.free_access);
+}
+// Same redaction engine as UAT's _redactPostsForFreeViewer, but fetching replies via sbFetch
+// against production's own posts table (never sbFetchUat).
+async function _prodRedactPostsForFreeViewer(rows) {
+  if (!Array.isArray(rows) || !rows.length) return rows;
+  const isLockableTradeAlertParent = r => r.post_type === 'trade_alert' && !r.parent_id && r.audience === 'paid_only';
+  if (!T2SUnlock) {
+    console.error('[prodsb] trade_unlock_shared.js unavailable — dropping paid_only trade_alert parents instead of risking an unredacted send.');
+    return rows.filter(r => r.audience !== 'paid_only');
+  }
+  const kept = rows.filter(r => r.audience !== 'paid_only' || isLockableTradeAlertParent(r));
+  const parentIds = kept.filter(isLockableTradeAlertParent).map(r => r.id);
+  if (!parentIds.length) return kept;
+  let repliesByParent = {};
+  try {
+    const reps = await sbFetch(`posts?is_deleted=eq.false&parent_id=in.(${parentIds.map(id => `"${id}"`).join(',')})&select=id,parent_id,content,audience,sent_at,created_at`);
+    for (const r of (reps || [])) { (repliesByParent[r.parent_id] = repliesByParent[r.parent_id] || []).push(r); }
+  } catch (e) {
+    console.error('[prodsb] failed to fetch replies for unlock-state check — treating affected posts as fully locked.', e.message);
+  }
+  return kept.map(r => {
+    if (!isLockableTradeAlertParent(r)) return r;
+    const replies = repliesByParent[r.id] || [];
+    const unlocked = T2SUnlock.getFreeUnlockedFields(replies, r.sent_at || r.created_at);
+    if (unlocked.all) return r;
+    return Object.assign({}, r, { content: T2SUnlock.redactPostContent(r.content, unlocked) });
+  });
+}
+
+// Strips the real pin_hash VALUE out of any `sessions` GET response leaving this server,
+// regardless of caller (closes "any member's PIN hash is readable via /prod-sb" — section 0 of
+// TRADE2SPEND_WP3_SECURITY_REPORT.md). Replaces the value with a plain boolean so existing
+// client code that only checks truthiness (login.html's checkMobile(), deciding setup-vs-pin
+// screen) keeps working unchanged — only the actual hash string is removed from the wire.
+function _stripSessionsPinHash(table, rows) {
+  if (table !== 'sessions' || !Array.isArray(rows)) return rows;
+  return rows.map(r => (r && Object.prototype.hasOwnProperty.call(r, 'pin_hash')) ? Object.assign({}, r, { pin_hash: !!r.pin_hash }) : r);
+}
+
+// Extends the existing is_admin/mobile/pin_hash blocklist (_sbProxyBlocksSensitiveFields above,
+// unchanged — still applies to EVERY caller including admins) with tier/free_access, but ONLY
+// for a caller that hasn't proven admin identity via a real admin session token — an
+// authenticated admin legitimately needs to change these (e.g. toggleTier()). Closes the
+// "self-grant paid access via tier/free_access PATCH" finding (section 0).
+function _sbProxyBlocksSensitiveFieldsProd(path, method, bodyStr, isAdminCaller) {
+  if (_sbProxyBlocksSensitiveFields(path, method, bodyStr)) return true;
+  if (isAdminCaller) return false;
+  if (_sbProxyTable(path) !== 'members' || !bodyStr) return false;
+  try {
+    const parsed = JSON.parse(bodyStr);
+    const rows = Array.isArray(parsed) ? parsed : [parsed];
+    return rows.some(r => r && typeof r === 'object' && (('tier' in r) || ('free_access' in r)));
+  } catch { return false; }
+}
+
 // checkpoint pin_hash_consolidated (2026-10-18) — UAT Supabase variant of sbFetch, used
 // server-side by /uat-verify-pin, /uat-setup-pin, and the stale-lock cleanup job.
 // checkpoint uat_phase5_rls_prep (2026-11-24) — switched from UAT_SB_KEY (the same public
@@ -906,30 +1056,6 @@ async function _uatFreshActiveSessions(memberId) {
   try { await sbFetchUat(`sessions?member_id=eq.${memberId}&is_active=eq.true&or=(last_active.lt.${cutoff},last_active.is.null)`, { method: 'PATCH', body: JSON.stringify({ is_active: false }), headers: { 'Prefer': 'return=minimal' } }); } catch (e) {}
   return sbFetchUat(`sessions?member_id=eq.${memberId}&is_active=eq.true&last_active=gte.${cutoff}&select=id`);
 }
-
-// checkpoint device_limit_atomic (2026-12-04) — serializes the entire
-// "count active sessions -> write this device's row -> recount -> evict if
-// over limit" sequence per member_id, closing the concurrent-request race
-// Codex found (fullscope_2device, round 2 BLOCKER): two overlapping
-// requests for the same member could each read a stale active-session
-// count before either had written, letting both pass and leaving 3+
-// devices active. This server runs as a single Node.js process (no
-// cluster/worker_threads anywhere in this file; PM2 confirmed fork mode,
-// 1 instance, 2026-12-04) so a plain in-process async queue, keyed by
-// member_id, is sufficient to make this fully atomic -- no new database
-// object, no SQL migration. Different members never block each other.
-function _makeMemberDeviceLock() {
-  const locks = new Map(); // memberId -> tail Promise of the lock queue
-  return function withLock(memberId, fn) {
-    const prior = locks.get(memberId) || Promise.resolve();
-    const settled = prior.then(fn, fn);
-    const tail = settled.then(() => {}, () => {});
-    locks.set(memberId, tail);
-    tail.finally(() => { if (locks.get(memberId) === tail) locks.delete(memberId); });
-    return settled;
-  };
-}
-const withUatMemberDeviceLock = _makeMemberDeviceLock(); // UAT sessions table only -- never shared with Production
 
 // ── UAT ADMIN LOGIN (checkpoint uat_admin_login, 2026-11-10) ─────────────────────────
 // UAT-only admin PIN login, admin pass and admin data door. Reads/writes the UAT DB only,
@@ -1053,9 +1179,15 @@ function _makeActivity(env) {
     let who = null;
     const mem = env.memoryPass(token);
     if (mem) who = { memberId: mem.memberId, deviceId: mem.deviceId };
-    else {
+    // env.authTokenTable: DB fallback for when the in-memory token map misses (e.g. after a
+    // server restart). UAT has this table; Production does not (Priority A's own member
+    // tokens are already in-memory-only by design, with no restart persistence — matching
+    // that existing, already-accepted limitation here rather than depending on a table that
+    // doesn't exist). Skipped entirely when env.authTokenTable is falsy — same outcome as
+    // "not found", not an error.
+    else if (env.authTokenTable) {
       const nowIso = new Date().toISOString();
-      const t = await env.svc(`uat_auth_tokens?token_hash=eq.${h}&kind=eq.member&revoked_at=is.null&expires_at=gt.${encodeURIComponent(nowIso)}&select=member_id,device_id&limit=1`);
+      const t = await env.svc(`${env.authTokenTable}?token_hash=eq.${h}&kind=eq.member&revoked_at=is.null&expires_at=gt.${encodeURIComponent(nowIso)}&select=member_id,device_id&limit=1`);
       if (t && t.length) who = { memberId: t[0].member_id, deviceId: t[0].device_id };
     }
     if (who) {
@@ -1138,10 +1270,12 @@ function _makeActivity(env) {
   async function savePass(token, memberId, deviceId, ttlMs) {
     if (!_ACT_UUID_RE.test(String(memberId)) || !_ACT_DEV_RE.test(String(deviceId))) return;
     let err = null;
-    try {
+    // Skipped entirely when env.authTokenTable is falsy (Production) — see resolvePass above
+    // for why. Not an error: the activity_clock_start call below still runs regardless.
+    if (env.authTokenTable) try {
       const nowIso = new Date().toISOString();
-      await env.svc(`uat_auth_tokens?kind=eq.member&member_id=eq.${memberId}&device_id=eq.${encodeURIComponent(deviceId)}&revoked_at=is.null`, { method: 'PATCH', body: JSON.stringify({ revoked_at: nowIso }), headers: { 'Prefer': 'return=minimal' } });
-      await env.svc('uat_auth_tokens', { method: 'POST', body: JSON.stringify({ token_hash: _uatTokHash(token), kind: 'member', member_id: memberId, device_id: deviceId, expires_at: new Date(Date.now() + ttlMs).toISOString() }), headers: { 'Prefer': 'return=minimal' } });
+      await env.svc(`${env.authTokenTable}?kind=eq.member&member_id=eq.${memberId}&device_id=eq.${encodeURIComponent(deviceId)}&revoked_at=is.null`, { method: 'PATCH', body: JSON.stringify({ revoked_at: nowIso }), headers: { 'Prefer': 'return=minimal' } });
+      await env.svc(env.authTokenTable, { method: 'POST', body: JSON.stringify({ token_hash: _uatTokHash(token), kind: 'member', member_id: memberId, device_id: deviceId, expires_at: new Date(Date.now() + ttlMs).toISOString() }), headers: { 'Prefer': 'return=minimal' } });
     } catch (e) { err = e; }
     // activity_stage3: a real PIN login starts the 72h clock for an approved member (the DB
     // function decides; login itself is never counted as activity).
@@ -1266,7 +1400,37 @@ async function _fetchNseHolidays() {
   return r.json();
 }
 const _uatActivity = UAT_SB_SVC_KEY ? _makeActivity({ svc: sbUatSvc, memoryPass: _validateMemberToken,
-  fetchNse: _fetchNseHolidays, notify: t => { tgSend(t).catch(() => {}); }, label: 'UAT' }) : null;
+  fetchNse: _fetchNseHolidays, notify: t => { tgSend(t).catch(() => {}); }, label: 'UAT', authTokenTable: 'uat_auth_tokens' }) : null;
+
+// Production Activity wiring (Full-Scope candidate, 2026-12-02 — owner-approved full
+// replacement of member login/admin/activity logic, confirmed explicitly this date).
+// _makeActivity(env) was already written environment-parameterized for exactly this —
+// "same code wired to prod at release" (see the activity_stage2 deploy comment above).
+//
+// NOT sbFetch directly: sbFetch() never checks response.ok (deliberate project-wide
+// quirk, documented at its own definition and multiple call sites above — kept that way
+// everywhere else). _makeActivity's internals rely on real exceptions for fail-closed
+// behavior (e.g. deviceAppBlocked's own comment: "A read failure throws (route → 500):
+// nothing is recorded"). sbUatSvc already throws on non-2xx; sbSvcProd mirrors that
+// exact behavior for Production's own DB, so _makeActivity's fail-closed assumptions
+// hold identically in both environments.
+async function sbSvcProd(path, opts = {}) {
+  const { headers: extraHdrs, ...rest } = opts;
+  const r = await fetch(`${SB_URL}/rest/v1/${path}`, {
+    ...rest,
+    headers: { 'Content-Type': 'application/json', 'Prefer': 'return=representation', ...(extraHdrs || {}), 'apikey': SB_KEY, 'Authorization': `Bearer ${SB_KEY}` }
+  });
+  const text = await r.text();
+  if (!r.ok) throw new Error(`Production DB ${r.status}: ${text.slice(0, 200)}`);
+  return text ? JSON.parse(text) : [];
+}
+// NEW external dependency flag (per project rule — flag before adding): this reuses
+// _fetchNseHolidays, the SAME outbound call to nseindia.com already approved for UAT
+// only (2026-11-12). Wiring it into Production is a SEPARATE approval, not inherited
+// automatically from the UAT approval — flagged explicitly in this increment's report,
+// not silently activated. The candidate builds it; nothing calls it until deployed.
+const _prodActivity = _makeActivity({ svc: sbSvcProd, memoryPass: _validateProdMemberToken,
+  fetchNse: _fetchNseHolidays, notify: t => { tgSend(t).catch(() => {}); }, label: 'PROD' });
 
 // Removes PIN hashes from any reply, at any depth (embedded rows included).
 function _uatRedactHashes(v) {
@@ -7179,6 +7343,36 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
     return;
   }
 
+  // ── PRODUCTION ACTIVITY ROUTES (Full-Scope candidate, 2026-12-02) ───────────────────────
+  // POST /prod-track-event, /prod-visitor-ping, /prod-activity-status. Named to avoid the
+  // existing, unrelated /track-event route above (checked: that route is untouched by this
+  // addition). Production DB only (via _prodActivity, always configured — no missing-key
+  // 503 case, unlike UAT's optional UAT_SB_SVC_KEY).
+  if (req.method === 'OPTIONS' && (urlPath === '/prod-track-event' || urlPath === '/prod-visitor-ping' || urlPath === '/prod-activity-status')) {
+    res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type' });
+    res.end(); return;
+  }
+  if (req.method === 'POST' && (urlPath === '/prod-track-event' || urlPath === '/prod-visitor-ping' || urlPath === '/prod-activity-status')) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Content-Type', 'application/json');
+    let pBody = '';
+    req.on('data', c => { pBody += c; if (pBody.length > 16384) req.destroy(); });
+    req.on('end', async () => {
+      try {
+        const ip = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket.remoteAddress || 'unknown';
+        const parsed = JSON.parse(pBody || '{}');
+        const r = urlPath === '/prod-track-event' ? await _prodActivity.track(parsed, ip)
+          : urlPath === '/prod-activity-status' ? await _prodActivity.status(parsed, ip)
+          : await _prodActivity.visitorPing(parsed, ip);
+        res.writeHead(r.status); res.end(JSON.stringify(r.out));
+      } catch (e) {
+        console.error('[prod-activity]', e.message);
+        res.writeHead(500); res.end(JSON.stringify({ ok: false }));
+      }
+    });
+    return;
+  }
+
   // ── UAT MEMBER GATEKEEPER (checkpoint stage1_posts_gatekeeper, 2026-10-25;
   // extended checkpoint uat_member_phase3, 2026-11-21) ─────────────────────────────────────
   // POST /uat-member-sb. No static secret header — the member session token IS the
@@ -7513,17 +7707,28 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
   // ternary in admin_uat.html's sbFetch().
 
   // ── PROD SUPABASE PROXY — POST /prod-sb ────────────────────────────────────────
+  // checkpoint wp3_priority_a (2026-11-28, isolated candidate): now accepts EITHER the legacy
+  // static secret (kept working, back-compat, additive only — not removed) OR a real admin
+  // session token via a new x-t2s-admin-token header (same isValidAdminSessionToken() already
+  // proven by /admin-verify-pin and ~20 other routes). Only a verified admin token counts as
+  // "proven admin identity" for the elevated operations below (tier/free_access writes, full
+  // unredacted posts) — a bare static secret with no admin token no longer gets those, closing
+  // the admin/member-indistinguishable-caller gap (TRADE2SPEND_WP3_SECURITY_REPORT.md section 2).
   if (req.method === 'OPTIONS' && urlPath === '/prod-sb') {
-    res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type,x-t2s-prod' });
+    res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type,x-t2s-prod,x-t2s-admin-token' });
     res.end(); return;
   }
   if (req.method === 'POST' && urlPath === '/prod-sb') {
     res.setHeader('Access-Control-Allow-Origin', '*');
     const sec = req.headers['x-t2s-prod'];
-    if (!sec || sec !== PROD_PROXY_SEC) {
+    const adminToken = req.headers['x-t2s-admin-token'];
+    const secOk = !!sec && sec === PROD_PROXY_SEC;
+    const adminTokenOk = !!adminToken && isValidAdminSessionToken(adminToken);
+    if (!secOk && !adminTokenOk) {
       res.writeHead(401, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Unauthorized' })); return;
     }
+    const isAdminCaller = adminTokenOk; // a bare legacy secret alone no longer counts as proven admin identity — see comment above.
     if (!SB_KEY) {
       res.writeHead(503, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'SUPABASE_KEY not set on server' })); return;
@@ -7534,14 +7739,519 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
       try {
         const { path, method = 'GET', body: reqBody = null, headers: xh = {} } = JSON.parse(body || '{}');
         if (!path) { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'path required' })); return; }
-        if (!_sbProxyAllowed(PROD_SB_RULES, path, method) || _sbProxyBlocksSensitiveFields(path, method, reqBody)) {
+        // FIX 2026-11-29 (review item 2): `members` and `sessions` via the legacy static-secret
+        // path used to allow essentially unrestricted queries — a crafted `members?select=*` or
+        // a lookup of another member's `sessions` rows wasn't stopped by anything (the old
+        // pin_hash-stripping fix only masked ONE field; it never restricted which rows/columns
+        // could be read). A client-supplied member id/filter is never proof of ownership on this
+        // path. Both tables now require a PROVEN admin identity for every method, full stop —
+        // the member app no longer needs raw access to either (checkMobile/checkLock moved to
+        // /check-mobile and /check-lock above; the login flow itself uses /verify-pin and
+        // /setup-pin, which call sbFetch directly and never go through this proxy's rules at
+        // all; the one remaining legitimate member need — the last_active heartbeat — moved to
+        // /member-sb's narrow, token-scoped exception). The admin app's existing members/sessions
+        // use (Manage tab, analytics, session cleanup on removal) is unaffected since it already
+        // sends the real admin token via sbProxy()'s own new header.
+        const _tableForAdminGate = _sbProxyTable(path);
+        if ((_tableForAdminGate === 'members' || _tableForAdminGate === 'sessions') && !isAdminCaller) {
+          res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return;
+        }
+        // FIX 2026-11-29 (Tushar's acceptance-review decision, closed now rather than deferred
+        // to Priority B): same shape of fix as members/sessions above, applied to
+        // post_shares/push_subscriptions/read_receipts — all 3 are member-owned data; a
+        // client-supplied member_id in the query/body was never proof of ownership. Confirmed
+        // by reading the actual current client code (member_index.html) that admin_index.html
+        // and login.html never touch any of these 3 tables at all — only member_index.html
+        // does, and every one of ITS calls is either (a) the one specific anonymous aggregate
+        // "who liked these posts" read (no member filter — exempted below, matching the
+        // identical, already-established exemption for this exact query shape in UAT's own
+        // `_UAT_MEMBER_NOAUTH_RULES.post_shares.GET`), or (b) a member acting on their OWN
+        // row(s) — now moved to /member-sb's token-authorized path below, same pattern as the
+        // sessions heartbeat exception already proven there. Nothing legitimate is left for
+        // these 3 tables via this legacy path, so — like members/sessions — they now require a
+        // proven admin identity for everything else.
+        const _isPublicLikeAggregateRead = _tableForAdminGate === 'post_shares' && String(method || 'GET').toUpperCase() === 'GET'
+          && /^post_shares\?post_id=in\.\([^)]+\)&platform=eq\._like&select=post_id,member_id$/.test(path);
+        if (['post_shares', 'push_subscriptions', 'read_receipts'].includes(_tableForAdminGate) && !isAdminCaller && !_isPublicLikeAggregateRead) {
+          res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return;
+        }
+        if (!_sbProxyAllowed(PROD_SB_RULES, path, method) || _sbProxyBlocksSensitiveFieldsProd(path, method, reqBody, isAdminCaller)) {
           res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return;
         }
         const fwdHeaders = { 'apikey': SB_KEY, 'Authorization': `Bearer ${SB_KEY}`, 'Content-Type': 'application/json', 'Prefer': 'return=representation', ...xh };
         const sbRes = await fetch(`${SB_URL}/rest/v1/${path}`, { method, headers: fwdHeaders, ...(reqBody ? { body: reqBody } : {}) });
         const text = await sbRes.text();
-        res.writeHead(sbRes.ok ? 200 : sbRes.status, { 'Content-Type': 'application/json' });
+        if (!sbRes.ok) {
+          res.writeHead(sbRes.status, { 'Content-Type': 'application/json' });
+          res.end(text || '[]');
+          return;
+        }
+        const table = _sbProxyTable(path);
+        const m = String(method || 'GET').toUpperCase();
+        let rows = null;
+        try { rows = text ? JSON.parse(text) : []; } catch { rows = null; }
+        if (Array.isArray(rows)) {
+          if (table === 'sessions' && m === 'GET') rows = _stripSessionsPinHash(table, rows);
+          if (table === 'posts' && m === 'GET' && !isAdminCaller) rows = await _prodRedactPostsForFreeViewer(rows);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify(rows));
+          return;
+        }
+        res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(text || '[]');
+      } catch (e) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: e.message }));
+      }
+    });
+    return;
+  }
+
+  // ── PRODUCTION MEMBER LOGIN — POST /verify-pin, POST /setup-pin (checkpoint wp3_priority_a,
+  // 2026-11-28, isolated candidate — REVISED 2026-11-29 after independent review found a
+  // critical account-takeover gap in the first draft) ─────────────────────────────────────────
+  // Moves PIN compare server-side. Previously 100% client-side in login.html. Mirrors
+  // PRODUCTION's OWN existing schema — pin_hash lives on `sessions`, one row per device, NOT on
+  // `members` like UAT.
+  //
+  // FIX 2026-11-29 (review item 1, CRITICAL): the first draft let anyone who knew/guessed a
+  // member_id call /setup-pin with a fresh device_id and establish a brand-new PIN + token for
+  // that account — "no session row on THIS device" was wrongly treated as proof the member had
+  // never set a PIN anywhere. Now distinguishes 3 cases before allowing a write:
+  //   (a) Genuine first-time setup — no pin_hash exists on ANY of this member's sessions rows.
+  //   (b) Additional device for a member who ALREADY has a PIN — REJECTED outright; the only
+  //       legitimate way to add a device for such a member is /verify-pin's existing
+  //       cross-device fallback, which requires entering the real, already-set PIN. A fresh
+  //       /setup-pin call can never succeed for such a member, from any device.
+  //   (c) PIN reset after an authorized admin action — resolves to case (a) automatically once
+  //       an admin has nulled the member's pin_hash (now itself admin-token-gated — see
+  //       /prod-sb's PROD_SB_MEMBER_SESSION_ADMIN_ONLY below), so no separate flag is needed;
+  //       the authorization comes from the admin action that made case (a) true again, not from
+  //       anything this route itself decides.
+  // Device-ownership evidence for case (a) uses `consent_audit_log` (a table that genuinely
+  // exists in production and already records device_id for every self-applied access request —
+  // confirmed by reading POST /submit-access-request directly) rather than UAT's `audit_log`
+  // (which does not exist on production). A member with zero consent_audit_log rows (added
+  // directly by the admin, never self-applied) is allowed from any device — the SAME accepted
+  // risk UAT's own pin_setup_first_time_device_lock documents for the identical underlying case
+  // (Tushar's 2026-11-22 decision), not a new risk invented here.
+  //
+  // REVERTED 2026-11-29 (Tushar's explicit decision, acceptance review): the per-MEMBER
+  // sentinel layer added under "review item 4" has been removed entirely. Lockout is back to
+  // exactly the single, previously-approved device-specific behavior: 3 wrong attempts on a
+  // given device locks THAT device for 30 minutes (`own.failed_attempts_today`/
+  // `own.locked_until` below) — unchanged from production's own existing semantics. Cross-
+  // account/cross-device fishing detection is explicitly out of scope for this candidate — a
+  // separate future item, not partially built here. Accepted tradeoff, stated plainly: a wrong
+  // guess from a freshly-generated device_id is no longer counted against anything, so cycling
+  // device IDs again bypasses the lock, exactly as it did before review item 4 was ever added.
+  if (req.method === 'OPTIONS' && (urlPath === '/verify-pin' || urlPath === '/setup-pin' || urlPath === '/check-mobile' || urlPath === '/check-lock')) {
+    res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type' });
+    res.end(); return;
+  }
+
+  if (req.method === 'POST' && (urlPath === '/verify-pin' || urlPath === '/setup-pin' || urlPath === '/check-mobile' || urlPath === '/check-lock')) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    const ip = req.headers['x-forwarded-for']?.split(',')[0]?.trim() || req.socket.remoteAddress || 'unknown';
+    const nowMs = Date.now();
+    const rlKey = 'prod:' + ip;
+    if (!_pinRate.has(rlKey)) _pinRate.set(rlKey, { count: 0, reset: nowMs + 5 * 60 * 1000 });
+    const rl = _pinRate.get(rlKey);
+    if (nowMs > rl.reset) { rl.count = 0; rl.reset = nowMs + 5 * 60 * 1000; }
+    rl.count++;
+    if (rl.count > 20) {
+      res.writeHead(429, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Too many requests. Please wait a few minutes.' }));
+      return;
+    }
+    if (!SB_KEY) {
+      res.writeHead(503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'SUPABASE_KEY not set on server' })); return;
+    }
+    let rawBody = '';
+    req.on('data', c => rawBody += c);
+    req.on('end', async () => {
+      res.writeHead(200, { 'Content-Type': 'application/json' }); // soft-fail pattern — body carries success/failure
+      try {
+        const parsed = JSON.parse(rawBody || '{}');
+        const deviceId = String(parsed.device_id || '');
+
+        // ── POST /check-mobile — narrow, purpose-built pre-login lookup (review item 2's fix).
+        // Replaces login.html's old raw `members?mobile=eq...` and `sessions?member_id=eq...`
+        // queries through /prod-sb — those are now blocked for non-admin callers (see
+        // PROD_SB_MEMBER_SESSION_ADMIN_ONLY below). Returns ONLY the 3 booleans/ids the client
+        // actually needs to pick a screen, never a raw row, never another member's data (the
+        // lookup is by mobile number or by the caller's own stored member_id — the ONLY
+        // identity data pre-login ever has to work with, same as production's existing design).
+        if (urlPath === '/check-mobile') {
+          if (!deviceId) { res.end(JSON.stringify({ exists: false })); return; }
+          let members;
+          if (parsed.mobile) {
+            if (!/^\+91\d{10}$/.test(String(parsed.mobile))) { res.end(JSON.stringify({ exists: false })); return; }
+            members = await sbFetch(`members?mobile=eq.${encodeURIComponent(parsed.mobile)}&select=id,status`);
+          } else if (parsed.member_id) {
+            members = await sbFetch(`members?id=eq.${String(parsed.member_id)}&status=eq.enabled&select=id,status`);
+          } else { res.end(JSON.stringify({ exists: false })); return; }
+          if (!members || !members.length) { res.end(JSON.stringify({ exists: false })); return; }
+          const member = members[0];
+          if (member.status === 'disabled') { res.end(JSON.stringify({ exists: true, memberId: member.id, disabled: true })); return; }
+          // FIX 2026-11-29 (4th review round): both lookups now require is_active=eq.true —
+          // an inactive session's PIN must not be reported as a live, loggable-in credential
+          // (matches the original production filtering in login.html's checkMobile()).
+          const ownRow = await sbFetch(`sessions?member_id=eq.${member.id}&device_id=eq.${deviceId}&is_active=eq.true&select=pin_hash`);
+          let hasPin = !!(ownRow && ownRow.length && ownRow[0].pin_hash);
+          if (!hasPin) {
+            const anyRow = await sbFetch(`sessions?member_id=eq.${member.id}&pin_hash=not.is.null&is_active=eq.true&select=id&limit=1`);
+            hasPin = !!(anyRow && anyRow.length);
+          }
+          res.end(JSON.stringify({ exists: true, memberId: member.id, hasPin })); return;
+        }
+
+        // ── POST /check-lock — narrow lock-status check for ONE exact (member_id, device_id)
+        // pair, `select`-limited to `locked_until` only. Replaces login.html's old raw
+        // `sessions?member_id=...&device_id=...&select=locked_until` call through /prod-sb.
+        // Note: this reveals no more than /verify-pin's own response shape already does for a
+        // guessed member_id (a locked:true/false + timestamp) — not a new information leak,
+        // just moved off the now-admin-only /prod-sb sessions path.
+        if (urlPath === '/check-lock') {
+          const memberId = String(parsed.member_id || '');
+          if (!memberId || !deviceId) { res.end(JSON.stringify({ locked: false })); return; }
+          const rows = await sbFetch(`sessions?member_id=eq.${memberId}&device_id=eq.${deviceId}&select=locked_until`);
+          const lu = (rows && rows[0]) ? rows[0].locked_until : null;
+          res.end(JSON.stringify({ locked: !!(lu && new Date(lu) > new Date()), locked_until: lu })); return;
+        }
+
+        // ── POST /verify-pin, POST /setup-pin ───────────────────────────────
+        const pin = String(parsed.pin || '');
+        const memberId = String(parsed.member_id || '');
+        if (!/^\d{4}$/.test(pin) || !deviceId || !memberId) { res.end(JSON.stringify({ success: false })); return; }
+        const deviceType = /Mobi|Android/i.test(req.headers['user-agent'] || '') ? 'mobile' : 'desktop';
+        const nowIso = new Date().toISOString();
+
+        const members = await sbFetch(`members?id=eq.${memberId}&status=eq.enabled&select=id,tier,is_admin,free_access`);
+        if (!members || !members.length) { res.end(JSON.stringify({ success: false, disabled: true })); return; }
+        const member = members[0];
+
+        // ── POST /setup-pin ───────────────────────────────────────────────
+        if (urlPath === '/setup-pin') {
+          if (PIN_WEAK_LIST.includes(pin)) { res.end(JSON.stringify({ success: false })); return; }
+
+          // Case (b): a PIN already exists SOMEWHERE for this member — reject outright. This is
+          // the fix for review item 1. A fresh PIN must never be settable once a real one
+          // exists, from ANY device, regardless of whether THIS device has a row yet.
+          const anyPinAnywhere = await sbFetch(`sessions?member_id=eq.${memberId}&pin_hash=not.is.null&select=id&limit=1`);
+          // FIX 2026-11-29 (3rd review round): sbFetch() never checks response.ok (it's a
+          // global helper with 50+ other call sites across this file — NOT changed here, kept
+          // strictly local to this one check per instruction). A non-2xx PostgREST error
+          // response with a JSON OBJECT body (e.g. {"message":"...","code":"..."}) parses
+          // successfully but is not an array; the old `anyPinAnywhere && anyPinAnywhere.length`
+          // check read that object's undefined `.length` as falsy — i.e. "nothing found" — and
+          // let setup proceed. That's fail-OPEN, reopening the exact account-takeover path
+          // review item 1 closed, triggerable by any transient Supabase error at this one call.
+          // Only a CONFIRMED array (empty or not) may decide anything now; anything else
+          // (non-array, null, undefined, an error object) fails CLOSED.
+          if (!Array.isArray(anyPinAnywhere)) { res.end(JSON.stringify({ success: false, error: 'pin_check_failed' })); return; }
+          if (anyPinAnywhere.length) { res.end(JSON.stringify({ success: false, pinExistsElsewhere: true })); return; }
+
+          // Case (a)/(c): no PIN exists anywhere right now. Verify the calling device against
+          // this member's own self-apply device history in consent_audit_log (see comment block
+          // above for why this table, not UAT's audit_log/access_requests.device_id).
+          const priorDeviceRows = await sbFetch(`consent_audit_log?member_id=eq.${memberId}&select=device_id`);
+          const knownDevices = (priorDeviceRows || []).map(r => r.device_id).filter(Boolean);
+          if (knownDevices.length && !knownDevices.includes(deviceId)) {
+            res.end(JSON.stringify({ success: false, deviceMismatch: true })); return;
+          }
+
+          const existing = await sbFetch(`sessions?member_id=eq.${memberId}&device_id=eq.${deviceId}&select=id,pin_hash`);
+          const existingRow = (existing && existing.length) ? existing[0] : null;
+          if (existingRow && existingRow.pin_hash) { res.end(JSON.stringify({ success: false, alreadySet: true })); return; } // defensive second gate; anyPinAnywhere above should already have caught this
+
+          // No PRE-write 2-device check here — unlike UAT (single member-level pin_hash,
+          // sessions rows can pre-exist independently of it), Production's PIN lives on the
+          // SESSION row itself (anyPinAnywhere above), so for a single sequential request
+          // /setup-pin can only ever succeed once per member: once a write lands, anyPinAnywhere
+          // is non-empty forever after, and every later device goes through /verify-pin's
+          // cross-device fallback (which requires the real PIN and carries its own 2-device
+          // check below). A pre-write check here would be unreachable in that single-request
+          // case. CODEX FINDING (fullscope_2device, round 1, BLOCKER): this reasoning does NOT
+          // hold for CONCURRENT requests — two or more simultaneous /setup-pin calls for the
+          // same never-set-up member can all pass anyPinAnywhere before any of them writes,
+          // each then registering a different device, exceeding the 2-device cap. The POST-write
+          // recheck below (ported from UAT, previously removed in error) is what actually closes
+          // this gap, not the pre-write check.
+          // checkpoint device_limit_atomic (2026-12-04) — the write + post-write recheck now
+          // run inside withProdMemberDeviceLock, closing the concurrent-request race (CODEX
+          // FINDING above, fullscope_2device round 1 BLOCKER, and round 2's further-refined
+          // finding) for real, rather than relying on the recheck alone. Logic inside is
+          // unchanged; only the res.end()+return calls become a return value used below.
+          const _setupLimit = await withProdMemberDeviceLock(memberId, async () => {
+            const newHash = bcrypt.hashSync(pin, 10);
+            let written;
+            if (existingRow) {
+              written = await sbFetch(`sessions?id=eq.${existingRow.id}`, { method: 'PATCH', body: JSON.stringify({ pin_hash: newHash, is_active: true, last_active: nowIso, failed_attempts_today: 0, locked_until: null }) });
+            } else {
+              written = await sbFetch('sessions', { method: 'POST', body: JSON.stringify({ member_id: memberId, device_id: deviceId, device_type: deviceType, device_name: 'Unknown', pin_hash: newHash, is_active: true, last_active: nowIso }) });
+            }
+            // FIX 2026-11-29 (review item 5's write-failure case): verify the write actually
+            // produced a row before issuing a token — a Supabase/network failure here must never
+            // silently "succeed" with no real PIN stored.
+            if (!written || !written.length) return { ok: false, reason: 'write_failed' };
+
+            // Post-write recheck (ported from UAT's checkpoint session_24h) — kept as a
+            // defensive second check now that the lock above is the real fix; if this device
+            // landed as the 3rd+ fresh active row for this member, deactivate it and refuse.
+            const recheck = await _prodFreshActiveSessions(memberId);
+            if (recheck && recheck.length > 2) {
+              await sbFetch(`sessions?member_id=eq.${memberId}&device_id=eq.${deviceId}&is_active=eq.true`, { method: 'PATCH', body: JSON.stringify({ is_active: false }), headers: { 'Prefer': 'return=minimal' } });
+              return { ok: false, reason: 'limitReached' };
+            }
+            return { ok: true };
+          });
+          if (!_setupLimit.ok) {
+            const _err = _setupLimit.reason === 'write_failed' ? { error: 'write_failed' } : { limitReached: true };
+            res.end(JSON.stringify({ success: false, ..._err })); return;
+          }
+
+          const _setupToken = _issueProdMemberToken(memberId, deviceId, member.tier, member.is_admin, member.free_access);
+          _prodActivity.savePass(_setupToken, memberId, deviceId, PROD_MEMBER_TOKEN_TTL_MS).catch(e => console.error('[prod-activity] savePass', e.message));
+          res.end(JSON.stringify({ success: true, sessionToken: _setupToken })); return;
+        }
+
+        // ── POST /verify-pin ──────────────────────────────────────────────
+        // Own-device row — still matched WITHOUT an is_active filter on the QUERY itself (so
+        // an inactive-but-locked device's lock state remains visible to both this route and
+        // /check-lock — lockout must never become invisible just because a device was
+        // deactivated). is_active is instead added to the SELECTed columns and checked
+        // explicitly below, at the one place that actually decides eligibility to authenticate.
+        // FIX 2026-11-29 (4th review round): an inactive own-device row's pin_hash must not be
+        // usable to log in directly — see TRADE2SPEND_WP3_SECURITY_REPORT.md follow-up
+        // investigation. Lockout visibility/counting (immediately below and in the wrong-PIN
+        // branch further down) is deliberately UNCHANGED — both still run against `own`
+        // regardless of `own.is_active`.
+        const ownRows = await sbFetch(`sessions?member_id=eq.${memberId}&device_id=eq.${deviceId}&select=id,pin_hash,is_active,failed_attempts_today,locked_until`);
+        const own = (ownRows && ownRows.length) ? ownRows[0] : null;
+
+        if (own && own.locked_until && new Date(own.locked_until) > new Date()) {
+          res.end(JSON.stringify({ success: false, locked: true, locked_until: own.locked_until })); return;
+        }
+
+        let authRow = (own && own.pin_hash && own.is_active) ? own : null;
+        let isCrossDevice = false;
+        if (!authRow) {
+          // Mirrors login.html's existing checkMobile() cross-device fallback exactly: no
+          // USABLE PIN on THIS device (either no row, or an inactive one) — check the member's
+          // most-recently-active OTHER device. FIX 2026-11-29: now filtered to is_active=eq.true
+          // — an inactive device's row must not be selectable as a cross-device credential source.
+          const anyRows = await sbFetch(`sessions?member_id=eq.${memberId}&pin_hash=not.is.null&is_active=eq.true&order=last_active.desc&limit=1&select=id,pin_hash`);
+          if (anyRows && anyRows.length) { authRow = anyRows[0]; isCrossDevice = true; }
+        }
+        if (!authRow) { res.end(JSON.stringify({ success: false })); return; } // no PIN set anywhere yet for this member
+
+        let isMatch = false;
+        if (_pinIsBcrypt(authRow.pin_hash)) isMatch = bcrypt.compareSync(pin, authRow.pin_hash);
+        else if (_pinIsLegacySha256(authRow.pin_hash)) isMatch = (_pinLegacyHash(pin) === authRow.pin_hash);
+        // Any other stored format: isMatch stays false — fail closed, never silently authenticate.
+
+        if (isMatch) {
+          const freshHash = _pinIsLegacySha256(authRow.pin_hash) ? bcrypt.hashSync(pin, 10) : authRow.pin_hash;
+          if (isCrossDevice) {
+            // 2-device limit (ported from UAT's checkpoint session_24h) — this exact device has
+            // no usable active row yet, so registering it is a NEW device for this member. An
+            // already-active own device (the `else` branch below) is a refresh, not a new
+            // registration, and correctly skips this check entirely, same as UAT's
+            // isRegisteredDevice bypass.
+            // checkpoint device_limit_atomic (2026-12-04) — same lock as /setup-pin above;
+            // shared per-member queue (Production's own, separate from UAT's), since both
+            // routes can register a new device for the same member.
+            const _verifyLimit = await withProdMemberDeviceLock(memberId, async () => {
+              const allActive = await _prodFreshActiveSessions(memberId);
+              if (allActive && allActive.length >= 2) return { ok: false };
+              await sbFetch('sessions', { method: 'POST', body: JSON.stringify({ member_id: memberId, device_id: deviceId, device_type: deviceType, device_name: 'Unknown', pin_hash: freshHash, is_active: true, last_active: nowIso }) });
+              // Defensive recheck — same race guard as /setup-pin above.
+              const recheck = await _prodFreshActiveSessions(memberId);
+              if (recheck && recheck.length > 2) {
+                await sbFetch(`sessions?member_id=eq.${memberId}&device_id=eq.${deviceId}&is_active=eq.true`, { method: 'PATCH', body: JSON.stringify({ is_active: false }), headers: { 'Prefer': 'return=minimal' } });
+                return { ok: false };
+              }
+              return { ok: true };
+            });
+            if (!_verifyLimit.ok) { res.end(JSON.stringify({ success: false, limitReached: true })); return; }
+          } else {
+            await sbFetch(`sessions?id=eq.${own.id}`, { method: 'PATCH', body: JSON.stringify({ pin_hash: freshHash, is_active: true, last_active: nowIso, failed_attempts_today: 0, locked_until: null }) });
+          }
+          const _verifyToken = _issueProdMemberToken(memberId, deviceId, member.tier, member.is_admin, member.free_access);
+          _prodActivity.savePass(_verifyToken, memberId, deviceId, PROD_MEMBER_TOKEN_TTL_MS).catch(e => console.error('[prod-activity] savePass', e.message));
+          res.end(JSON.stringify({ success: true, sessionToken: _verifyToken })); return;
+        }
+
+        // Wrong PIN — count against THIS device's own row only (production's original,
+        // previously-approved per-device scoping — unchanged by this revert).
+        if (own) {
+          const newCount = (own.failed_attempts_today || 0) + 1;
+          if (newCount >= MAX_ATTEMPTS_PIN) {
+            const lu = new Date(Date.now() + LOCK_MINUTES_PIN * 60000).toISOString();
+            await sbFetch(`sessions?id=eq.${own.id}`, { method: 'PATCH', body: JSON.stringify({ failed_attempts_today: newCount, locked_until: lu }) }).catch(() => {});
+            res.end(JSON.stringify({ success: false, locked: true, locked_until: lu })); return;
+          }
+          await sbFetch(`sessions?id=eq.${own.id}`, { method: 'PATCH', body: JSON.stringify({ failed_attempts_today: newCount }) }).catch(() => {});
+          res.end(JSON.stringify({ success: false, attemptsRemaining: MAX_ATTEMPTS_PIN - newCount })); return;
+        }
+        // No row for this device at all yet (never attempted before) — matches production's
+        // existing behaviour: nothing is recorded. Not a new gap, not something this task asks
+        // to additionally harden (cross-device/cross-account fishing is explicitly out of scope).
+        res.end(JSON.stringify({ success: false, attemptsRemaining: MAX_ATTEMPTS_PIN - 1 })); return;
+      } catch (e) {
+        res.end(JSON.stringify({ success: false, error: e.message }));
+      }
+    });
+    return;
+  }
+
+  // ── PRODUCTION MEMBER DATA — POST /member-sb (checkpoint wp3_priority_a, 2026-11-28,
+  // isolated candidate; scope: 'posts' table + one narrow sessions heartbeat PATCH) ────────────
+  // Broader per-table member self-service (device management, etc.) is Priority B's scope —
+  // NOT built here. Caller identity comes ONLY from a valid production member token (issued by
+  // /verify-pin or /setup-pin above) — never from anything the client claims. A missing/invalid
+  // token on a posts GET is treated as the most-restricted (anonymous/free) viewer, mirroring
+  // UAT's /uat-member-sb posts behaviour exactly — NOT rejected outright, since production has
+  // always allowed anonymous/free browsing of the posts feed.
+  //
+  // FIX 2026-11-29: member_index.html's own 5-minute "update my last_active" heartbeat used to
+  // go through /prod-sb with the legacy static secret, PATCHing `sessions` directly with a
+  // client-claimed member_id/device_id — now that /prod-sb blocks `sessions` for non-admin
+  // callers (review item 2), this one exact, narrow, member-token-scoped pattern moves here:
+  // ONLY `last_active`, ONLY the caller's OWN member_id+device_id (from their validated token,
+  // never the client's claim), nothing else accepted.
+  //
+  // FIX 2026-11-29 (Tushar's acceptance-review decision): post_shares (like/unlike)/
+  // push_subscriptions (push registration)/read_receipts (read tracking) move here too, for the
+  // same reason and by the same pattern — every one of these is a member acting on their OWN
+  // row(s) in member_index.html's real, current code (confirmed by reading it directly; neither
+  // admin_index.html nor login.html touch any of these 3 tables at all). The filter/body is
+  // always REBUILT from the token's own memberId/deviceId, never taken from what the client
+  // sent, for every write; reads are REJECTED if the client's claimed member_id doesn't match
+  // the token's own. The one pre-existing anonymous exception (the public "who liked these
+  // posts" aggregate, no member filter) is NOT handled here — it still goes through /prod-sb
+  // unauthenticated, exactly as before (see that route's own exemption).
+  if (req.method === 'OPTIONS' && urlPath === '/member-sb') {
+    res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type' });
+    res.end(); return;
+  }
+  if (req.method === 'POST' && urlPath === '/member-sb') {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    if (!SB_KEY) {
+      res.writeHead(503, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'SUPABASE_KEY not set on server' })); return;
+    }
+    let mBody = '';
+    req.on('data', c => mBody += c);
+    req.on('end', async () => {
+      try {
+        const { token, path, method = 'GET', body: reqBody = null } = JSON.parse(mBody || '{}');
+        if (!path) { res.writeHead(400, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'path required' })); return; }
+        const table = _sbProxyTable(path);
+        const m = String(method || 'GET').toUpperCase();
+
+        const _fwdHeadersMemberSb = { 'apikey': SB_KEY, 'Authorization': `Bearer ${SB_KEY}`, 'Content-Type': 'application/json', 'Prefer': 'return=representation' };
+        async function _memberSbForward(fwdPath, fwdMethod, fwdBody) {
+          const sbRes = await fetch(`${SB_URL}/rest/v1/${fwdPath}`, { method: fwdMethod, headers: _fwdHeadersMemberSb, ...(fwdBody ? { body: fwdBody } : {}) });
+          const text = await sbRes.text();
+          res.writeHead(sbRes.ok ? 200 : sbRes.status, { 'Content-Type': 'application/json' });
+          res.end(text || '[]');
+        }
+
+        if (table === 'sessions' && m === 'PATCH') {
+          const entry = _validateProdMemberToken(token);
+          if (!entry) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Unauthorized' })); return; }
+          const expectedPath = `sessions?member_id=eq.${entry.memberId}&device_id=eq.${entry.deviceId}&is_active=eq.true`;
+          let bodyOk = false;
+          try { const b = JSON.parse(reqBody || '{}'); bodyOk = b && Object.keys(b).length === 1 && 'last_active' in b; } catch { bodyOk = false; }
+          if (path !== expectedPath || !bodyOk) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return; }
+          await _memberSbForward(path, 'PATCH', reqBody);
+          return;
+        }
+
+        // ── post_shares: like (POST) / unlike (DELETE) — own row only, body rebuilt from the
+        // token, never the client's claimed member_id. (member_index.html toggleLike().)
+        if (table === 'post_shares' && (m === 'POST' || m === 'DELETE')) {
+          const entry = _validateProdMemberToken(token);
+          if (!entry) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Unauthorized' })); return; }
+          if (m === 'POST') {
+            let claimed; try { claimed = JSON.parse(reqBody || '{}'); } catch { claimed = null; }
+            if (!claimed || claimed.platform !== '_like' || !claimed.post_id) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return; }
+            const rebuilt = JSON.stringify({ post_id: claimed.post_id, member_id: entry.memberId, platform: '_like', shared_at: new Date().toISOString() });
+            await _memberSbForward('post_shares', 'POST', rebuilt);
+            return;
+          }
+          // DELETE — identity lives in the query string, not a body; validate it matches the
+          // token exactly rather than rebuilding (there is nothing to rebuild a query from here).
+          const q = new URLSearchParams(path.split('?')[1] || '');
+          const postId = (q.get('post_id') || '').replace(/^eq\./, '');
+          const expected = `post_shares?post_id=eq.${postId}&member_id=eq.${entry.memberId}&platform=eq._like`;
+          if (!postId || path !== expected) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return; }
+          await _memberSbForward(path, 'DELETE', null);
+          return;
+        }
+
+        // ── push_subscriptions: own member_id AND own device_id only (from the token), for
+        // every method. (member_index.html subscribeToPush().)
+        if (table === 'push_subscriptions') {
+          const entry = _validateProdMemberToken(token);
+          if (!entry) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Unauthorized' })); return; }
+          if (m === 'GET' || m === 'DELETE') {
+            const q = new URLSearchParams(path.split('?')[1] || '');
+            const memberIdOk = q.get('member_id') === `eq.${entry.memberId}`;
+            const deviceIdOk = q.get('device_id') === `eq.${encodeURIComponent(entry.deviceId)}` || q.get('device_id') === `eq.${entry.deviceId}`;
+            if (!memberIdOk || !deviceIdOk) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return; }
+            await _memberSbForward(path, m, null);
+            return;
+          }
+          if (m === 'POST') {
+            let claimed; try { claimed = JSON.parse(reqBody || '{}'); } catch { claimed = null; }
+            if (!claimed || !claimed.subscription_json) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return; }
+            const rebuilt = JSON.stringify({ member_id: entry.memberId, device_id: entry.deviceId, subscription_json: claimed.subscription_json, last_used: new Date().toISOString() });
+            await _memberSbForward('push_subscriptions', 'POST', rebuilt);
+            return;
+          }
+          res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return;
+        }
+
+        // ── read_receipts: own member_id only (from the token), for every method.
+        // (member_index.html markPostRead() + the bulk unread-check in fetchUpdates().)
+        if (table === 'read_receipts') {
+          const entry = _validateProdMemberToken(token);
+          if (!entry) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Unauthorized' })); return; }
+          if (m === 'GET') {
+            const q = new URLSearchParams(path.split('?')[1] || '');
+            if (q.get('member_id') !== `eq.${entry.memberId}`) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return; }
+            await _memberSbForward(path, 'GET', null);
+            return;
+          }
+          if (m === 'POST') {
+            let claimed; try { claimed = JSON.parse(reqBody || '{}'); } catch { claimed = null; }
+            if (!claimed || !claimed.post_id) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return; }
+            const rebuilt = JSON.stringify({ post_id: claimed.post_id, member_id: entry.memberId, delivered_at: claimed.delivered_at || new Date().toISOString(), opened_at: claimed.opened_at || new Date().toISOString(), device_id: claimed.device_id || entry.deviceId });
+            await _memberSbForward('read_receipts', 'POST', rebuilt);
+            return;
+          }
+          res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return;
+        }
+
+        if (table !== 'posts' || m !== 'GET') {
+          res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return;
+        }
+        const entry = _validateProdMemberToken(token);
+        const fwdHeaders = { 'apikey': SB_KEY, 'Authorization': `Bearer ${SB_KEY}`, 'Content-Type': 'application/json', 'Prefer': 'return=representation' };
+        const sbRes = await fetch(`${SB_URL}/rest/v1/${path}`, { method: m, headers: fwdHeaders });
+        const text = await sbRes.text();
+        if (!sbRes.ok) { res.writeHead(sbRes.status, { 'Content-Type': 'application/json' }); res.end(text || '[]'); return; }
+        let rows; try { rows = text ? JSON.parse(text) : []; } catch { rows = []; }
+        if (await _prodMemberIsUnlockedViewer(entry)) {
+          res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(rows)); return;
+        }
+        const out = await _prodRedactPostsForFreeViewer(rows);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(out));
       } catch (e) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: e.message }));
@@ -8187,7 +8897,58 @@ async function checkFreeAccessInactivity() {
     }
   } catch (e) { console.error('[free-access] Inactivity check error:', e.message); }
 }
-setInterval(checkFreeAccessInactivity, 30 * 60 * 1000);
+// RETIRED (Full-Scope candidate, 2026-12-02 — owner-approved full replacement, confirmed
+// explicitly this date): this 72h/last_seen-based mechanism is superseded by the Production
+// Activity sweep below (market-day-based, matches UAT's already-accepted design). The
+// function itself is kept defined, unscheduled, for a trivial one-line rollback (re-add the
+// setInterval below) if ever needed — nothing else in this file calls it.
+// setInterval(checkFreeAccessInactivity, 30 * 60 * 1000);
+
+// ── PRODUCTION ACTIVITY NIGHTLY (Full-Scope candidate, 2026-12-02) — mirrors the UAT
+// nightly job exactly, on Production's own DB via _prodActivity.
+let _prodActivityNightlyDay = '';
+setInterval(() => {
+  const ist = new Date(Date.now() + 5.5 * 3600000);
+  const day = ist.toISOString().slice(0, 10);
+  if (ist.getUTCHours() !== 4 || ist.getUTCMinutes() < 30 || _prodActivityNightlyDay === day) return;
+  _prodActivityNightlyDay = day;
+  _prodActivity.nightly().then(r => console.log('[prod-activity] nightly', JSON.stringify(r))).catch(e => console.error('[prod-activity] nightly', e.message));
+}, 5 * 60 * 1000);
+
+// ── PRODUCTION INACTIVITY CHECK (Full-Scope candidate, 2026-12-02) — mirrors the UAT
+// inactivity sweep exactly, on Production's own DB via _prodActivity. This REPLACES
+// checkFreeAccessInactivity above as the sole inactivity-removal mechanism for Production.
+// HELD, checkpoint release1_sweep_hold (2026-12-04): Codex's review of the Release 1
+// deployment plan found this setInterval was still live and unconditional, contradicting
+// the plan's assumption that it was already dormant. Verified directly: activity_clock_start
+// only sets member_activity_state.clock_start_at ONCE per member (first login after
+// approval, never reset by later logins — "login itself is never counted as activity," per
+// savePass's own comment), and last_activity_at only ever advances via a genuine engagement
+// event through /prod-track-event — which no client code calls yet (Release 2's own,
+// not-yet-built member-facing instrumentation). Left live, this sweep would remove every
+// free member exactly inactivity_remove_days after their first login regardless of real
+// ongoing use. Held OFF for Release 1, same "keep the function, drop only the schedule"
+// pattern as checkFreeAccessInactivity's own retirement above. Trivial one-line rollback:
+// delete the /* and */ below once Release 2's engagement tracking is live, or if Tushar
+// decides otherwise.
+/*
+let _prodSweepAt = 0, _prodSweepBusy = false;
+setInterval(async () => {
+  if (_prodSweepBusy) return;
+  _prodSweepBusy = true;
+  try {
+    const mins = await _prodActivity.checkMinutes();
+    if (Date.now() - _prodSweepAt >= mins * 60000) {
+      _prodSweepAt = Date.now();
+      const r = await _prodActivity.sweep();
+      if (r && (r.removed || r.clocks_cleared || r.paused)) console.log('[prod-activity] inactivity check', JSON.stringify(r));
+    }
+  } catch (e) { console.error('[prod-activity] inactivity check', e.message); }
+  try { const h = await _prodActivity.holidayTick(); if (h) console.log('[prod-activity] holidays', JSON.stringify(h)); }
+  catch (e) { console.error('[prod-activity] holidays', e.message); }
+  finally { _prodSweepBusy = false; }
+}, 60 * 1000);
+*/
 
 // ── UAT ACTIVITY NIGHTLY (checkpoint activity_stage2) — UAT private key only, UAT DB only.
 // Rolls finished days into summaries and deletes old details (periods are DB settings).
