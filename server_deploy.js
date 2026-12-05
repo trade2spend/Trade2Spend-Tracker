@@ -8171,6 +8171,45 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
           return;
         }
 
+        // ── members: own row only, exactly 4 safe fields (tier/is_admin/status/tour_completed),
+        // read-only except the one tour_completed write. (member_index.html's own tier/status
+        // lookups across several tabs + the onboarding-tour check/close — these used to go
+        // through /prod-sb with the legacy secret, which now correctly requires a proven admin
+        // token for `members` and no longer accepts them; this narrow, token-scoped door is the
+        // member-owned replacement, same pattern as sessions/post_shares/push_subscriptions/
+        // read_receipts above and below.) No wildcard select, no extra query parameter, no field
+        // outside the allowlist, no id other than the caller's own — any of those is Forbidden.
+        if (table === 'members') {
+          const entry = _validateProdMemberToken(token);
+          if (!entry) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Unauthorized' })); return; }
+          // CODEX FINDING (2026-12-05, round 1, BLOCKER): a first draft parsed the query with
+          // URLSearchParams and checked only q.get('id')/q.get('select') — which reads just the
+          // FIRST value of a repeated key — then forwarded the client's own raw `path` string,
+          // so a crafted `select=tier&select=<other>` or a second `id=` could ride along
+          // unvalidated. Fixed the same way `sessions` PATCH and `post_shares` DELETE above
+          // already do it: rebuild the exact expected path from validated parts and require an
+          // exact string match; forward only the rebuilt path, never the client's raw one.
+          if (m === 'GET') {
+            const q = new URLSearchParams(path.split('?')[1] || '');
+            const _memberFieldAllowlist = ['tier', 'is_admin', 'status', 'tour_completed'];
+            const selectFields = (q.get('select') || '').split(',').filter(Boolean);
+            const fieldsOk = selectFields.length > 0 && selectFields.every(f => _memberFieldAllowlist.includes(f));
+            const rebuiltPath = `members?id=eq.${entry.memberId}&select=${selectFields.join(',')}`;
+            if (!fieldsOk || path !== rebuiltPath) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return; }
+            await _memberSbForward(rebuiltPath, 'GET', null);
+            return;
+          }
+          if (m === 'PATCH') {
+            let claimed; try { claimed = JSON.parse(reqBody || '{}'); } catch { claimed = null; }
+            const bodyOk = !!claimed && Object.keys(claimed).length === 1 && claimed.tour_completed === true;
+            const rebuiltPath = `members?id=eq.${entry.memberId}`;
+            if (!bodyOk || path !== rebuiltPath) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return; }
+            await _memberSbForward(rebuiltPath, 'PATCH', JSON.stringify({ tour_completed: true }));
+            return;
+          }
+          res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return;
+        }
+
         // ── post_shares: like (POST) / unlike (DELETE) — own row only, body rebuilt from the
         // token, never the client's claimed member_id. (member_index.html toggleLike().)
         if (table === 'post_shares' && (m === 'POST' || m === 'DELETE')) {
