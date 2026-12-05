@@ -5159,10 +5159,18 @@ function cap2dec(input){
 
 // ── SUPABASE (via VM proxy — service key stays server-side, never shipped to this page) ──
 const _PROD_PROXY = 'https://api.trade2spend.com/prod-sb';
+// checkpoint wp3_priority_a (2026-11-28, isolated candidate) — now also sends this device's
+// real admin session token (the same one checkPin() already saves to t2s_execute_secret for
+// every other admin-action route) via a new header. The legacy x-t2s-prod secret is kept too
+// (back-compat, additive only) but the admin token is what now proves real admin identity to
+// the server for elevated operations (tier/free_access writes, full unredacted posts) — see
+// TRADE2SPEND_WP3_SECURITY_REPORT.md section 2.5(a). Nothing breaks if no token is saved yet
+// (e.g. before the first PIN login after this ships) — falls back to the legacy secret's
+// existing (now slightly narrower) scope.
 async function sbProxy(path, method='GET', body=null){
   const res = await fetch(_PROD_PROXY, {
     method: 'POST',
-    headers: {'Content-Type':'application/json','x-t2s-prod':'240fafab6202751db308729ca1aac35023c5531dde428b58'},
+    headers: {'Content-Type':'application/json','x-t2s-prod':'240fafab6202751db308729ca1aac35023c5531dde428b58','x-t2s-admin-token': localStorage.getItem('t2s_execute_secret') || ''},
     body: JSON.stringify({ path, method, body: body ? JSON.stringify(body) : null })
   });
   const text = await res.text();
