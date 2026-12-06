@@ -63,6 +63,18 @@ html,body{background:var(--bg);color:var(--text);font-family:'Space Grotesk',san
 .card-title{font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.1em;color:var(--muted);margin-bottom:12px;display:flex;align-items:center;gap:6px;}
 .card-title-dot{width:4px;height:4px;border-radius:50%;background:var(--gold);}
 .tag-tip{flex-basis:100%;grid-column:1/-1;font-size:11px;line-height:1.45;color:var(--text);background:var(--bg3);border:1px solid var(--border2);border-radius:6px;padding:6px 8px;margin-top:6px;white-space:pre-line;} /* checkpoint phase1_live_bugs_fix (2026-12-06), ported from UAT */
+/* checkpoint phase1_live_bugs_fix (2026-12-06) — member list row grid, ported from UAT
+   byte-for-byte (admin_uat.html's final, consolidated .mgmt-row rules): replaces the earlier
+   stacked-flex row + separate button row, which the owner flagged as a visual format mismatch
+   against UAT even after the badge/button CONTENT was already fixed to match. */
+.mgmt-row{display:grid;grid-template-columns:1fr auto auto;column-gap:10px;row-gap:4px;padding:7px 0 8px;border-bottom:1px solid var(--border2);}
+.mgmt-c1r1{min-width:0;overflow:hidden;cursor:pointer;display:flex;align-items:center;gap:4px;}
+.mgmt-name{font-weight:600;font-size:13px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;}
+.mgmt-c2r1{display:flex;align-items:center;font-size:11px;color:var(--muted);font-family:'JetBrains Mono',monospace;white-space:nowrap;}
+.mgmt-c3r1{display:flex;align-items:center;}
+.mgmt-c1r2{min-width:0;font-size:10px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;display:flex;align-items:center;}
+.mgmt-c2r2{display:flex;align-items:center;}
+.mgmt-c3r2{display:flex;align-items:center;}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;}
 .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:8px;}
 .field{display:flex;flex-direction:column;gap:4px;}
@@ -1847,9 +1859,16 @@ function renderMemberList(members){
     const acqStyles = { direct_paid: ['Direct Paid','var(--gold)','var(--goldbg)','var(--goldborder)'], free_to_paid: ['Free → Paid','var(--blue)','var(--bluebg)','var(--blueborder)'], free: ['Free','var(--muted)','var(--bg3)','var(--border2)'] };
     const acqE = acqStyles[m.acquisition_source];
     const acqBadge = acqE ? `<span style="font-size:9px;font-weight:700;color:${acqE[1]};background:${acqE[2]};border:0.5px solid ${acqE[3]};border-radius:10px;padding:2px 8px;">${acqE[0]}</span>` : '';
-    const expLine = m.subscription_end
-      ? `<div style="font-size:10px;color:${st.color};margin-top:2px;">Exp: ${esc(m.subscription_end)} · <b>${st.label}</b></div>`
-      : `<div style="font-size:10px;color:var(--muted);margin-top:2px;">No expiry set</div>`;
+    // checkpoint phase1_live_bugs_fix (2026-12-06) — expText ported from UAT exactly, including
+    // the disabled-with-no-expiry branch (plain "DISABLED", no "No expiry set" suffix), which
+    // the previous expLine didn't distinguish.
+    const expText = m.status === 'disabled'
+      ? m.subscription_end
+        ? `<span style="color:var(--red);">Exp: ${esc(m.subscription_end)} · <b>DISABLED</b></span>`
+        : `<span style="color:var(--red);"><b>DISABLED</b></span>`
+      : m.subscription_end
+        ? `<span style="color:${st.color};">Exp: ${esc(m.subscription_end)} · <b>${st.label}</b></span>`
+        : `<span style="color:var(--muted);">No expiry set</span>`;
     const statusBtn = isEnabled
       ? `<button onclick="setMemberDetailStatus('${safeId}','disabled',true)" style="${qb};background:var(--redbg);color:var(--red);border-color:var(--redborder);">✕ Disable</button>`
       : `<button onclick="setMemberDetailStatus('${safeId}','enabled',true)" style="${qb};background:var(--greenbg);color:var(--green);border-color:var(--greenborder);">✓ Enable</button>`;
@@ -1864,22 +1883,26 @@ function renderMemberList(members){
       : _acc === 'blocked'
       ? `<button onclick="memberUnblock('${safeId}')" style="${qb};background:var(--greenbg);color:var(--green);border-color:var(--greenborder);">✓ Unblock</button>`
       : '';
+    // checkpoint phase1_live_bugs_fix (2026-12-06) — full row rebuilt on UAT's actual 6-cell
+    // CSS grid (.mgmt-row, 3 columns × 2 rows), replacing the previous stacked-flex layout +
+    // separate button row the owner flagged as a visual format mismatch (screenshots: UAT shows
+    // name/mobile/tier-badge aligned in one row, expiry/acq-or-access/status aligned in the row
+    // below; Production stacked name+mobile+expiry vertically with all buttons in a 3rd row).
+    // +7d/+1M removed from the list row to match UAT exactly — UAT's list row never had extend
+    // buttons at all; extendSubscription() (7/15/30/60 day options) is already wired into the
+    // member detail modal (openMemberDetail, unchanged by this fix) and remains fully reachable
+    // there, so no functionality is lost, only relocated, matching UAT's own design.
     return `
-      <div style="padding:10px 0;border-bottom:0.5px solid var(--border);">
-        <div style="display:flex;align-items:flex-start;gap:8px;margin-bottom:8px;cursor:pointer;" onclick="openMemberDetail('${safeId}')">
-          <div style="flex:1;min-width:0;">
-            <div style="font-weight:600;font-size:13px;color:var(--text);">${esc(m.name)||'—'} <span style="font-size:10px;color:var(--muted);">›</span></div>
-            <div style="font-size:11px;color:var(--muted);font-family:'JetBrains Mono',monospace;">${esc(m.mobile)||''}</div>
-            ${expLine}
-          </div>
-          <div style="flex-shrink:0;margin-top:2px;">${tierBadge}</div>
+      <div class="mgmt-row" data-tiphost>
+        <div class="mgmt-c1r1" onclick="openMemberDetail('${safeId}')">
+          <span class="mgmt-name">${esc(m.name)||'—'}</span>
+          <span style="font-size:10px;color:var(--muted);flex-shrink:0;">›</span>
         </div>
-        <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
-          <button onclick="extendSubscription('${safeId}',7,true)" style="${qb}">+7d</button>
-          <button onclick="extendSubscription('${safeId}',30,true)" style="${qb}">+1M</button>
-          ${statusBtn}
-          ${accessBtn || acqBadge}
-        </div>
+        <div class="mgmt-c2r1">${esc(m.mobile)||''}</div>
+        <div class="mgmt-c3r1">${tierBadge}</div>
+        <div class="mgmt-c1r2">${expText}</div>
+        <div class="mgmt-c2r2">${accessBtn || acqBadge || '<span style="font-size:9px;color:var(--muted);">—</span>'}</div>
+        <div class="mgmt-c3r2">${statusBtn}</div>
       </div>`;
   }).join('');
 }
@@ -2361,9 +2384,12 @@ function openMemberDetail(memberId) {
           <div style="font-size:12px;color:var(--muted);font-family:'JetBrains Mono',monospace;margin-top:2px;">${esc(m.mobile)}</div>
         </div>
         <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end;">
+          <!-- checkpoint phase1_live_bugs_fix (2026-12-06) — 4-state badge via _memberAccess,
+               ported from UAT exactly. Was PAID/FREE only here, inconsistent with the list row's
+               badge (already fixed earlier to 4 states) -- owner caught the mismatch. -->
           ${m.tier==='paid'
             ? `<span style="background:var(--goldbg);color:var(--gold);border:0.5px solid var(--goldborder);border-radius:20px;font-size:10px;font-weight:700;padding:3px 9px;">PAID</span>`
-            : `<span style="background:var(--bg3);color:var(--muted);border:0.5px solid var(--border2);border-radius:20px;font-size:10px;font-weight:700;padding:3px 9px;">FREE</span>`}
+            : `<span style="background:var(--bg3);color:var(--muted);border:0.5px solid var(--border2);border-radius:20px;font-size:10px;font-weight:700;padding:3px 9px;">${({approved:'APPROVED',blocked:'BLOCKED'})[_memberAccess(m)] || 'FREE'}</span>`}
           <span style="background:${st.bg};color:${st.color};border:0.5px solid ${st.border};border-radius:20px;font-size:10px;font-weight:700;padding:3px 9px;">${st.label}</span>
         </div>
       </div>
@@ -2372,6 +2398,12 @@ function openMemberDetail(memberId) {
       <div style="font-size:12px;color:${st.color};font-weight:600;margin-bottom:14px;">
         Expires: ${m.subscription_end || 'Not set'}
       </div>
+
+      <!-- checkpoint member_devices_section (2026-12-06) — Logged-in devices, ported from UAT.
+           Filled by _mdLoadDevices(), called once below after this modal is shown. -->
+      <div style="font-size:10px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.06em;margin-bottom:6px;cursor:pointer;" title="Devices still logged in (not logged out, and seen within the auto-logout time). 'Last seen' is when that device last had the app open — it does not prove the app is open right now." onclick="var h=document.getElementById('md-devices-hint');if(h)h.style.display=h.style.display==='none'?'block':'none';">Logged-in devices ⓘ</div>
+      <div id="md-devices-hint" style="display:none;font-size:11px;color:var(--muted);margin-bottom:6px;line-height:1.4;">Devices still logged in (not logged out, and seen within the auto-logout time). "Last seen" is when the app was last open on that device — it does not prove it is open right now.</div>
+      <div id="md-devices" style="font-size:12px;color:var(--muted);margin-bottom:14px;">Loading…</div>
 
       <!-- Quick extend -->
       <div style="font-size:10px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:0.06em;margin-bottom:6px;">Extend from ${extendFrom}</div>
@@ -2415,9 +2447,158 @@ function openMemberDetail(memberId) {
         </button>
       </div>
 
+      <!-- checkpoint member_devices_section (2026-12-06) — shown only after the device read
+           decides it's useful (see _mdLoadDevices's showBtn helper), ported from UAT. -->
+      <div id="md-logout-wrap" style="display:none;">
+      <button id="md-logout-btn" onclick="memberLogoutAll('${esc(m.id)}')" style="width:100%;margin-bottom:10px;padding:10px 4px;border:0.5px solid var(--border2);border-radius:10px;font-size:12px;font-weight:700;font-family:'Space Grotesk',sans-serif;cursor:pointer;background:var(--bg3);color:var(--text);">📴 Log out all devices</button>
+        <div id="md-logout-hint" style="display:none;font-size:11px;color:var(--muted);margin:-6px 0 10px;line-height:1.4;">Closes old device records that were never logged out. Use if the member sees "Maximum concurrent login limit".</div>
+      </div>
+
       <button onclick="closeDetail()" style="width:100%;padding:10px;border:0.5px solid var(--border2);border-radius:10px;background:transparent;color:var(--muted);font-size:13px;font-weight:600;font-family:'Space Grotesk',sans-serif;cursor:pointer;">Close</button>
     </div>`;
   ov.style.display = 'flex';
+  // checkpoint member_devices_section (2026-12-06) — ov.dataset.mid lets _mdLoadDevices confirm
+  // the sheet is still showing THIS member before writing into #md-devices (guards against a
+  // slow read finishing after the admin already closed the sheet or opened a different member).
+  ov.dataset.mid = memberId;
+  _mdLoadDevices(memberId);
+}
+
+// checkpoint member_devices_section (2026-12-06) — ported from UAT verbatim.
+function _mdAgo(ts){
+  const t = Date.parse(ts); if (!Number.isFinite(t)) return '';
+  const min = Math.max(0, Math.round((Date.now() - t) / 60000));
+  if (min < 1) return 'just now';
+  if (min < 60) return min + ' min ago';
+  const h = Math.floor(min / 60); return h + (h === 1 ? ' hour ago' : ' hours ago');
+}
+
+// checkpoint member_devices_section (2026-12-06) — ported from UAT's _mdLoadDevices, with one
+// deliberate adaptation (Codex-approved plan, 2 rounds, both findings withdrawn): UAT reads a
+// configurable idle_logout_minutes from an activity_settings table that doesn't exist in
+// Production (confirmed: that table is UAT-admin-door-only, not in PROD_SB_RULES, and Production
+// has no broader Activity-settings system at all yet) — this uses a fixed 120-minute window
+// instead (UAT's own fallback default), same cap of 1440 min UAT itself applies.
+async function _mdLoadDevices(memberId){
+  const mine = () => { const ov = document.getElementById('member-detail-overlay'); return !!(ov && ov.dataset.mid === memberId); };
+  const box = () => mine() ? document.getElementById('md-devices') : null;
+  const showBtn = (mode) => {
+    if (!mine()) return;
+    const w = document.getElementById('md-logout-wrap'), bt = document.getElementById('md-logout-btn'), h = document.getElementById('md-logout-hint');
+    if (!w || !bt) return;
+    w.style.display = mode ? 'block' : 'none';
+    if (mode === 'old') { bt.textContent = '🧹 Clear old devices'; bt.title = 'Closes old device records that were never logged out. Use if the member sees "Maximum concurrent login limit".'; if (h) h.style.display = 'block'; }
+    else if (mode) { bt.textContent = '📴 Log out all devices'; bt.title = ''; if (h) h.style.display = 'none'; }
+  };
+  if (!/^[0-9a-f-]{36}$/i.test(String(memberId || ''))) { const b = box(); if (b) b.textContent = ''; return; }
+  const idleMin = 120;
+  let rows;
+  try {
+    rows = await sbGet(`sessions?member_id=eq.${memberId}&is_active=eq.true&select=device_id,device_type,last_active&order=last_active.desc.nullslast`);
+  }
+  catch (e) { const b = box(); if (b) b.textContent = 'Could not load devices'; showBtn('all'); return; }
+  const b = box(); if (!b) return; // sheet closed or another member opened meanwhile
+  const open = Array.isArray(rows) ? rows : [];
+  const live = open.filter(x => x && Date.now() - Date.parse(x.last_active) <= Math.min(idleMin, 1440) * 60000);
+  if (!live.length) { b.textContent = 'Not logged in on any device'; showBtn(open.length ? 'old' : null); return; }
+  const _devIds = live.map(r => r.device_id).filter(d => typeof d === 'string' && d);
+  let _blockedSet = new Set();
+  if (_devIds.length) {
+    try {
+      const _blocks = await sbGet(`device_blocks?device_id=in.(${_devIds.map(encodeURIComponent).join(',')})&scope=eq.requests&select=device_id,blocked_until`);
+      const now = Date.now();
+      (_blocks || []).forEach(bl => { if (!bl.blocked_until || Date.parse(bl.blocked_until) > now) _blockedSet.add(bl.device_id); });
+    } catch (e) { /* best-effort — a failed read just shows no block indicator */ }
+  }
+  // checkpoint member_devices_section (2026-12-06, Codex finding) — re-check the sheet still
+  // belongs to this member after this second await too, not just the first (sessions read
+  // above already does this via box()). UAT's own version doesn't recheck here either, so
+  // without this a fast admin switching to a different member mid-request could see the
+  // previous member's device list briefly rendered under the new member's name.
+  const b2 = box(); if (!b2) return;
+  b2.innerHTML = live.map(r => {
+    const isBlocked = _blockedSet.has(r.device_id);
+    const actionBtn = isBlocked
+      ? `<button onclick="unblockDevice('${esc(r.device_id)}')" style="font-size:10px;font-weight:700;padding:3px 8px;border:none;border-radius:7px;background:#059669;color:#fff;cursor:pointer;font-family:'Space Grotesk',sans-serif;">🔓 Unblock</button>`
+      : `<button onclick="blockMemberDevice('${memberId}','${esc(r.device_id)}')" style="font-size:10px;font-weight:700;padding:3px 8px;border:none;border-radius:7px;background:#dc2626;color:#fff;cursor:pointer;font-family:'Space Grotesk',sans-serif;">📵 Block</button>`;
+    return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+      <div style="min-width:0;">
+        <div style="color:var(--text);">${r.device_type === 'mobile' ? '📱 Mobile' : '💻 Computer'} <span style="color:var(--muted);">· last seen ${esc(_mdAgo(r.last_active))}</span>${isBlocked ? ' <span style="color:#dc2626;font-weight:700;">· Blocked</span>' : ''}</div>
+        <div style="font-size:10px;color:var(--muted2);word-break:break-all;">${esc(r.device_id || '')}</div>
+      </div>
+      ${actionBtn}
+    </div>`;
+  }).join('');
+  showBtn('all');
+}
+
+// checkpoint member_devices_section (2026-12-06) — ported from UAT's blockMemberDevice, with one
+// deliberate adaptation (Codex-approved plan): calls sbProxy directly instead of the sbPatch
+// wrapper, because sbPatch discards its result and this needs the PATCH response to confirm the
+// device_id actually belongs to this member_id before writing a block (device_blocks has no
+// member_id column at all — a client-supplied pairing is never proof of ownership on its own).
+// Confirmed /prod-sb forwards with Prefer: return=representation by default, so sbProxy's raw
+// result already carries the matched rows. Every device_blocks query below states `scope:
+// 'requests'`/`scope=eq.requests` explicitly (an existing, pre-existing test in this project
+// enforces that convention across the whole file) — the database would default it to 'requests'
+// on its own either way (confirmed via the actual migration, sql_activity/01_activity_tracking.sql:
+// `scope text not null default 'requests'`), matching the existing unblockDevice()'s delete filter.
+async function blockMemberDevice(memberId, deviceId) {
+  if (!confirm('Block this device?\n\nIt will be logged out immediately and will not be able to log in again until unblocked.')) return;
+  let rows;
+  try {
+    rows = await sbProxy(`sessions?member_id=eq.${memberId}&device_id=eq.${encodeURIComponent(deviceId)}`, 'PATCH', { is_active: false });
+  } catch (e) {
+    showToast('❌ Could not block device — nothing changed. Try again.');
+    return;
+  }
+  if (!Array.isArray(rows) || !rows.length) {
+    showToast('❌ Could not confirm this device belongs to this member — no block was created. Refresh and try again.');
+    return;
+  }
+  try {
+    await sbPost('device_blocks', { device_id: deviceId, reason: 'Blocked by admin (member device)', scope: 'requests' });
+    showToast('✓ Device fully blocked — its current session has also been ended.');
+  } catch (e) {
+    if (String(e.message || '').includes('(409)')) {
+      let existing = [];
+      try { existing = await sbGet(`device_blocks?device_id=eq.${encodeURIComponent(deviceId)}&scope=eq.requests&select=blocked_until`); } catch (e2) { existing = []; }
+      const isLive = existing.length && (existing[0].blocked_until === null || Date.parse(existing[0].blocked_until) > Date.now());
+      if (isLive) {
+        showToast('✓ Device fully blocked — its current session has also been ended.');
+      } else {
+        try {
+          await sbDelete(`device_blocks?device_id=eq.${encodeURIComponent(deviceId)}&scope=eq.requests`);
+          await sbPost('device_blocks', { device_id: deviceId, reason: 'Blocked by admin (member device)', scope: 'requests' });
+          showToast('✓ Device fully blocked — its current session has also been ended.');
+        } catch (e3) {
+          showToast('⚠ The device\'s current session was ended, but an old, expired block record could not be replaced with a permanent one yet. Tap Block again to retry.');
+          _mdLoadDevices(memberId);
+          return;
+        }
+      }
+    } else {
+      showToast('⚠ The device\'s current session was ended, but future logins could not be blocked yet. Tap Block again to retry — the session has already been handled.');
+      _mdLoadDevices(memberId);
+      return;
+    }
+  }
+  _mdLoadDevices(memberId);
+}
+
+// checkpoint member_devices_section (2026-12-06) — ported from UAT verbatim. sbPatch already
+// discards its result unconditionally, matching UAT's own fire-and-forget Prefer:return=minimal
+// call here exactly — no adaptation needed for this one.
+async function memberLogoutAll(memberId){
+  if (!/^[0-9a-f-]{36}$/i.test(String(memberId || ''))) return;
+  const m = allMembers.find(x => x.id === memberId);
+  const label = m ? (m.name || m.mobile) : 'this member';
+  if (!confirm(`Log out ${label} on all devices?\n\nUse this when they see "Maximum concurrent login limit reached". Their PIN stays the same; they just log in again.`)) return;
+  try {
+    await sbPatch(`sessions?member_id=eq.${memberId}`, { is_active: false });
+    closeDetail(); // sesscheck: the toast sits below the sheet, so close the sheet first
+    showToast(`✅ ${label} logged out on all devices`);
+  } catch(e){ alert('❌ Could not log out: ' + e.message); }
 }
 
 function closeDetail(){
