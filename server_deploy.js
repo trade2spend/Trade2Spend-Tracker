@@ -7886,7 +7886,14 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
         // above for the ported admin Requests/Members/Devices tabs. Same treatment as
         // members/sessions: admin-only, every method, no legacy-secret-alone fallback.
         if (['members', 'sessions', 'access_requests', 'audit_log', 'device_blocks'].includes(_tableForAdminGate) && !isAdminCaller) {
-          res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return;
+          // checkpoint admin_auth_gaps_fix (2026-12-06) — `reason` added so the client can
+          // tell "your admin pass is missing/expired" apart from the other, unrelated 403
+          // below (a disallowed table/method/field shape) without guessing from the status
+          // code alone. Only this specific, precisely-understood rejection gets the reason;
+          // the other 403 path is untouched, so the client never conflates "please log back
+          // in" with "this request itself is malformed" (the two call for different client
+          // behavior — relogin can't fix a malformed request, and would loop pointlessly).
+          res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden', reason: 'invalid_admin_token' })); return;
         }
         // FIX 2026-11-29 (Tushar's acceptance-review decision, closed now rather than deferred
         // to Priority B): same shape of fix as members/sessions above, applied to
