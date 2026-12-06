@@ -1830,7 +1830,13 @@ async function loadAccessRequests(statusFilter = 'pending') {
     if (!reqs.length) { list.innerHTML = '<div style="color:var(--muted);font-size:12px;text-align:center;padding:12px;">No requests found.</div>'; return; }
 
     const deviceIds = [...new Set(reqs.map(r => r.device_id).filter(Boolean))];
-    const blocks = deviceIds.length ? await sbGet(`device_blocks?device_id=in.(${deviceIds.join(',')})&scope=eq.requests&select=device_id,blocked_until`).catch(() => null) : [];
+    // checkpoint stage1_live_incident_fix (2026-12-06) — device IDs are now individually
+    // URL-encoded before joining into the `in.(...)` filter. Confirmed real defect found
+    // while investigating a live HTTP 400 on this exact call: an unencoded device_id
+    // containing any character needing escaping (not guaranteed to always be a simple
+    // alphanumeric string, e.g. for older/test rows) would produce a malformed filter the
+    // database rejects outright.
+    const blocks = deviceIds.length ? await sbGet(`device_blocks?device_id=in.(${deviceIds.map(encodeURIComponent).join(',')})&scope=eq.requests&select=device_id,blocked_until`).catch(() => null) : [];
     if (gen !== _faReqGen) return;
     const now = Date.now();
     const devKnown = blocks !== null;
@@ -2548,6 +2554,76 @@ async function pinInit() {
   await checkSessionSlot();
 }
 
+// checkpoint admin_auth_gaps_fix (2026-12-06) — ported from UAT's admin_autolock
+// (admin_uat.html, owner-approved 2026-11-19), unchanged in behavior: the admin page locks
+// ITSELF and re-asks the PIN when (a) nobody tapped, clicked, typed or scrolled for 30
+// minutes, or (b) the 8-hour login pass has run out. Before this, Production's admin app
+// only found out on its next server request (RCA 3, 2026-12-06) — the server was always the
+// real judge and still is; this just makes the app notice on its own instead of silently
+// failing. Event-driven, no polling: one timer set to the next deadline, plus a check when
+// the page opens, when you return to the tab / wake the laptop, and on focus. PIN-only lock
+// — never touches the separate Kotak/TOTP session (t2s_admin_session_exp) or the remembered
+// admin identity (t2s_admin_id/t2s_admin_name), so re-entering the PIN is all that's needed.
+// Also clears t2s_execute_secret on lock (Codex-found correction, 2026-12-06): leaving a
+// still-valid token sitting in storage while the screen shows "locked" is a real gap, not
+// just cosmetic — any client-side code running after the lock could still read and use it.
+// The next correct PIN entry gets a brand new token from the server regardless, so there is
+// no downside to clearing it immediately.
+const _AL_IDLE_MS = 30 * 60 * 1000, _AL_PASS_MS = 8 * 60 * 60 * 1000;
+let _alTimer = null, _alLastWrite = 0;
+function _alAuthed() { try { return !!sessionStorage.getItem('t2s_admin_authed'); } catch (_) { return false; } }
+function _alNum(k) { try { return parseInt(localStorage.getItem(k) || '0', 10) || 0; } catch (_) { return 0; } }
+function _alDeadline() {
+  const pass = _alNum('t2s_admin_pass_exp'), last = _alNum('t2s_admin_last_use');
+  const idle = last ? last + _AL_IDLE_MS : 0;
+  return [pass, idle].filter(Boolean).reduce((a, b) => Math.min(a, b), Infinity);
+}
+function _alLock() {
+  try {
+    sessionStorage.removeItem('t2s_admin_authed');
+    localStorage.removeItem('t2s_execute_secret');
+    localStorage.removeItem('t2s_admin_pass_exp');
+    localStorage.removeItem('t2s_admin_last_use');
+  } catch (_) {}
+  location.reload();
+}
+function _alCheck() {
+  if (!_alAuthed()) return;
+  if (!_alNum('t2s_admin_last_use')) { _alLock(); return; } // another tab already locked
+  const dl = _alDeadline();
+  if (Date.now() >= dl) { _alLock(); return; }
+  clearTimeout(_alTimer);
+  if (dl !== Infinity) _alTimer = setTimeout(_alCheck, Math.min(dl - Date.now() + 50, 2147000000));
+}
+// Called on a correct PIN (checkPin success, saveNewPin success): start both clocks.
+function _alStart() {
+  try {
+    localStorage.setItem('t2s_admin_pass_exp', String(Date.now() + _AL_PASS_MS));
+    localStorage.setItem('t2s_admin_last_use', String(Date.now()));
+  } catch (_) {}
+  _alCheck();
+}
+function _alTouch() {
+  if (!_alAuthed()) return;
+  const now = Date.now();
+  if (now - _alLastWrite < 1000) return; // at most one write a second (keeps the 30 min exact)
+  if (!_alNum('t2s_admin_last_use') || now >= _alDeadline()) { _alLock(); return; } // expired or locked elsewhere: do not extend
+  _alLastWrite = now;
+  try { localStorage.setItem('t2s_admin_last_use', String(now)); } catch (_) {}
+}
+// Only real input counts (not scrolling the app does by itself).
+['pointerdown', 'keydown', 'touchstart', 'wheel'].forEach(ev => window.addEventListener(ev, _alTouch, { passive: true, capture: true }));
+// Another admin tab locked (it removed the shared idle clock) → lock this tab too.
+window.addEventListener('storage', e => { if (e.key === 't2s_admin_last_use' && e.newValue === null) _alCheck(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') _alCheck(); });
+window.addEventListener('focus', _alCheck);
+// Page open / refresh: lock if a deadline has already passed. A login from before this
+// change has no recorded times: start the idle clock now (8h pass unknown → server decides).
+if (_alAuthed()) {
+  if (!_alNum('t2s_admin_last_use')) { try { localStorage.setItem('t2s_admin_last_use', String(Date.now())); } catch (_) {} }
+  _alCheck();
+}
+
 // checkpoint admin_pin_switchable_identity (2026-10-23) — tap the identity display to
 // switch to a different, already-set-up admin on this same device.
 function editPinMobile() {
@@ -2632,6 +2708,11 @@ async function submitAdminTotp() {
 function lockAdminApp() {
   sessionStorage.removeItem('t2s_admin_authed');
   localStorage.removeItem('t2s_admin_session_exp');
+  // checkpoint admin_auth_gaps_fix (2026-12-06) — also clear the autolock clocks so a stale
+  // t2s_admin_last_use can't linger (harmless either way since _alCheck() only ever acts
+  // while t2s_admin_authed is set, but keeping state clean).
+  localStorage.removeItem('t2s_admin_pass_exp');
+  localStorage.removeItem('t2s_admin_last_use');
   location.reload();
 }
 
@@ -2687,6 +2768,7 @@ async function checkPin() {
     updatePinDots();
     document.getElementById('pin-overlay').classList.add('hidden');
     sessionStorage.setItem('t2s_admin_authed', '1');
+    _alStart(); // checkpoint admin_auth_gaps_fix (2026-12-06) — start the 30-min idle / 8h pass clocks
     // Server issues a short-lived (8h), revocable token in place of the real
     // EXECUTE_SECRET — saved to the same key every existing admin-action call
     // site already reads, so no other code needs to change.
@@ -2783,6 +2865,7 @@ async function saveNewPin() {
       return;
     }
     if (d.sessionToken) localStorage.setItem('t2s_execute_secret', d.sessionToken);
+    _alStart(); // checkpoint admin_auth_gaps_fix (2026-12-06) — same clocks as checkPin() success; a no-op unless t2s_admin_authed is already set, harmless either way
     // adminId/name become this device's "sticky" active identity — the one just
     // set up. Switching to a different already-set-up one later happens from the
     // PIN screen itself (checkpoint admin_pin_switchable_identity).
@@ -5451,7 +5534,30 @@ async function sbProxy(path, method='GET', body=null){
     body: JSON.stringify({ path, method, body: body ? JSON.stringify(body) : null })
   });
   const text = await res.text();
-  if (!res.ok) throw new Error(`Save failed (${res.status}): ${text.slice(0, 120)}`);
+  if (!res.ok) {
+    // checkpoint admin_auth_gaps_fix (2026-12-06) — the server marks ONE specific 403 with
+    // reason:'invalid_admin_token' (an admin-gated table rejected because this device's
+    // saved pass is missing/expired — not any other 403, which means the REQUEST itself is
+    // disallowed and relogging in can't fix it). Only on that precise signal, and only if
+    // this browser believed it was logged in (sessionStorage flag set — so a screen loading
+    // behind the PIN overlay before any login can't trigger a loop), clear the stale PIN
+    // session and reload so the real PIN screen reappears. Never fires on any other error.
+    if (res.status === 403 && sessionStorage.getItem('t2s_admin_authed')) {
+      let _reason = null;
+      try { _reason = JSON.parse(text).reason; } catch (_) {}
+      if (_reason === 'invalid_admin_token') {
+        try {
+          sessionStorage.removeItem('t2s_admin_authed');
+          localStorage.removeItem('t2s_execute_secret');
+          localStorage.removeItem('t2s_admin_pass_exp');
+          localStorage.removeItem('t2s_admin_last_use');
+        } catch (_) {}
+        location.reload();
+        return [];
+      }
+    }
+    throw new Error(`Save failed (${res.status}): ${text.slice(0, 120)}`);
+  }
   return text ? JSON.parse(text) : [];
 }
 async function sbPost(path, body){
