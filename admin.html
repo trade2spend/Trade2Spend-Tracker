@@ -1482,7 +1482,13 @@ html,body{background:var(--bg);color:var(--text);font-family:'Space Grotesk',san
   <!-- REQUESTS -->
   <div id="fa-panel-requests" style="display:none;">
     <div class="card">
-      <div class="card-title"><span class="card-title-dot"></span>Access Requests</div>
+      <div class="card-title" style="display:flex;align-items:center;justify-content:space-between;">
+        <span><span class="card-title-dot"></span>Access Requests</span>
+        <label style="display:flex;align-items:center;gap:5px;font-size:11px;font-weight:700;color:var(--text);cursor:pointer;">
+          <input type="checkbox" id="fa-feature-toggle" onchange="toggleFreeAccessFeature(this.checked)">
+          Enable Requests
+        </label>
+      </div>
       <div style="display:flex;gap:6px;margin-bottom:10px;">
         <select id="fa-req-filter" onchange="loadAccessRequests(this.value)" style="flex:1;background:var(--bg3);border:0.5px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-size:12px;padding:7px 8px;outline:none;font-family:'Space Grotesk',sans-serif;">
           <option value="pending">Pending</option>
@@ -1494,6 +1500,24 @@ html,body{background:var(--bg);color:var(--text);font-family:'Space Grotesk',san
         <button onclick="loadAccessRequests(document.getElementById('fa-req-filter').value)" style="padding:7px 12px;background:var(--bg4);border:0.5px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-size:11px;font-weight:600;font-family:'Space Grotesk',sans-serif;cursor:pointer;">↺</button>
       </div>
       <div id="fa-requests-list" style="font-size:13px;color:var(--muted);text-align:center;padding:16px 0;">Loading…</div>
+    </div>
+  </div>
+
+  <!-- checkpoint phase1_requests_members (2026-12-06) — PIN Resets & Unlocks, ported from
+       UAT/admin_uat.html verbatim: collapsed by default, auto-expands via a MutationObserver
+       on #pru-badge when a request arrives, auto-collapses when empty. Replaces the retired
+       Telegram unlock flow and the bare "contact admin" forgot-PIN link. -->
+  <div class="card" style="margin-bottom:10px;">
+    <div class="card-title" style="display:flex;justify-content:space-between;align-items:center;">
+      <span><span class="card-title-dot"></span>🔓 PIN Resets &amp; Unlocks <span id="pru-badge" style="display:none;background:var(--gold);color:#fff;border-radius:10px;font-size:11px;font-weight:700;padding:2px 7px;margin-left:6px;"></span></span>
+      <div style="display:flex;align-items:center;gap:4px;">
+        <button onclick="loadPinUnlockRequests()" style="background:none;border:none;color:var(--muted2);font-size:16px;cursor:pointer;padding:2px 6px;border-radius:6px;" title="Refresh">↻</button>
+        <button id="pru-toggle-btn" onclick="togglePruSection()" style="background:var(--goldbg);border:0.5px solid var(--goldborder);color:var(--gold);font-size:20px;font-weight:700;cursor:pointer;padding:1px 8px;border-radius:8px;line-height:1.2;" title="Expand / Collapse">▸</button>
+      </div>
+    </div>
+    <div id="pru-body" style="display:none;">
+      <div style="font-size:11px;color:var(--muted2);margin-bottom:8px;">⚠️ Verify member identity on Telegram before acting on any request.</div>
+      <div id="pru-list" style="font-size:13px;"><div style="color:var(--muted2);font-size:12px;text-align:center;padding:12px;">Loading...</div></div>
     </div>
   </div>
 
@@ -1689,7 +1713,7 @@ async function loadMembers(){
   const el = document.getElementById('mgmt-list');
   el.innerHTML = '<div style="text-align:center;padding:16px;color:var(--muted);">Loading...</div>';
   try {
-    allMembers = await sbGet('members?select=id,mobile,name,tier,status,subscription_end,free_access,free_access_blocked&order=created_at.desc&limit=200');
+    allMembers = await sbGet('members?select=id,mobile,name,tier,status,subscription_end,free_access,free_access_blocked,acquisition_source&order=created_at.desc&limit=200');
     renderMemberList(allMembers);
   } catch(e){
     el.innerHTML = `<div style="color:var(--red);text-align:center;padding:16px;">Failed to load: ${esc(e.message)}</div>`;
@@ -1732,6 +1756,11 @@ function renderMemberList(members){
     const tierBadge = m.tier === 'paid'
       ? `<span style="background:var(--goldbg);color:var(--gold);border:0.5px solid var(--goldborder);border-radius:20px;font-size:10px;font-weight:700;padding:2px 8px;">PAID</span>`
       : `<span style="background:var(--bg3);color:var(--muted);border:0.5px solid var(--border2);border-radius:20px;font-size:10px;font-weight:700;padding:2px 8px;">FREE</span>`;
+    // checkpoint phase1_requests_members (2026-12-06) — acquisition-source badge, ported from
+    // UAT's acqStyles/acqE. Set once (addMember/toggleTier), never overwritten after.
+    const acqStyles = { direct_paid: ['Direct Paid','var(--gold)','var(--goldbg)','var(--goldborder)'], free_to_paid: ['Free → Paid','var(--blue)','var(--bluebg)','var(--blueborder)'], free: ['Free','var(--muted)','var(--bg3)','var(--border2)'] };
+    const acqE = acqStyles[m.acquisition_source];
+    const acqBadge = acqE ? `<span style="font-size:9px;font-weight:700;color:${acqE[1]};background:${acqE[2]};border:0.5px solid ${acqE[3]};border-radius:10px;padding:1px 6px;margin-left:4px;">${acqE[0]}</span>` : '';
     const expLine = m.subscription_end
       ? `<div style="font-size:10px;color:${st.color};margin-top:2px;">Exp: ${esc(m.subscription_end)} · <b>${st.label}</b></div>`
       : `<div style="font-size:10px;color:var(--muted);margin-top:2px;">No expiry set</div>`;
@@ -1757,7 +1786,7 @@ function renderMemberList(members){
             <div style="font-size:11px;color:var(--muted);font-family:'JetBrains Mono',monospace;">${esc(m.mobile)||''}</div>
             ${expLine}
           </div>
-          <div style="flex-shrink:0;margin-top:2px;">${tierBadge}</div>
+          <div style="flex-shrink:0;margin-top:2px;">${tierBadge}${acqBadge}</div>
         </div>
         <div style="display:flex;gap:5px;flex-wrap:wrap;">
           <button onclick="extendSubscription('${safeId}',7,true)" style="${qb}">+7d</button>
@@ -1789,7 +1818,7 @@ function showFaSubTab(tab) {
     const btn = document.getElementById(`fa-sub-${t}`);
     if (btn) { btn.style.background = t === tab ? 'var(--gold)' : 'var(--bg3)'; btn.style.color = t === tab ? '#fff' : 'var(--text)'; }
   });
-  if (tab === 'requests') loadAccessRequests(_faReqFilter);
+  if (tab === 'requests') { loadAccessRequests(_faReqFilter); loadFreeAccessToggle(); loadPinUnlockRequests(); }
   if (tab === 'members') loadMembers();
   if (tab === 'devices') loadBlockedDevices();
 }
@@ -1809,6 +1838,135 @@ async function _mgLogoutDevices(memberId) {
   if (!/^[0-9a-f-]{36}$/i.test(String(memberId || ''))) return 'bad id';
   try { await sbPatch(`sessions?member_id=eq.${memberId}`, { is_active: false }); return ''; }
   catch (e) { return e.message || 'error'; }
+}
+
+// checkpoint phase1_requests_members (2026-12-06) — "Enable Requests" real kill-switch, ported
+// from UAT's loadFreeAccessTab/toggleFreeAccessFeature. Defaults to enabled (checked) unless
+// the flag row explicitly says false — same fail-open philosophy as the server-side check.
+async function loadFreeAccessToggle() {
+  try {
+    const flags = await sbGet('feature_flags?key=eq.free_access_requests_enabled&select=value');
+    const enabled = !flags || !flags[0] || flags[0].value !== false;
+    const toggle = document.getElementById('fa-feature-toggle');
+    if (toggle) toggle.checked = enabled;
+  } catch (e) {}
+}
+async function toggleFreeAccessFeature(enabled) {
+  try {
+    await sbPatch('feature_flags?key=eq.free_access_requests_enabled', { value: enabled });
+    showToast(enabled ? '✅ Free access requests enabled' : '🔴 Free access requests disabled');
+  } catch (e) { showToast('❌ Error: ' + e.message); }
+}
+
+// checkpoint phase1_requests_members (2026-12-06) — PIN Resets & Unlocks queue, ported from
+// UAT's loadPinUnlockRequests/handlePinReset/handleUnlock/dismissPinRequest/_pruAgo/
+// togglePruSection/initPruObserver, same logic, only sbFetch(...,{headers:{'Prefer':
+// 'return=minimal'}}) calls translated to sbPatch (Production's sbProxy doesn't take custom
+// headers and doesn't need to — the server already always uses return=representation).
+// Device IDs/member IDs individually URL-encoded in the `in.(...)` filter (same defensive
+// fix already applied elsewhere tonight after a confirmed real defect from an unencoded ID).
+function _pruAgo(dateStr) {
+  const diff = Date.now() - new Date(dateStr).getTime();
+  const m = Math.floor(diff / 60000);
+  if (m < 1) return 'just now';
+  if (m < 60) return `${m}m ago`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}h ago`;
+  return `${Math.floor(h / 24)}d ago`;
+}
+
+async function loadPinUnlockRequests() {
+  const el = document.getElementById('pru-list');
+  const badge = document.getElementById('pru-badge');
+  if (!el) return;
+  el.innerHTML = '<div style="color:var(--muted2);font-size:12px;padding:8px 0;">Loading...</div>';
+  try {
+    const rows = await sbGet('audit_log?event_type=in.(pin_reset_request,unlock_request)&select=id,event_type,member_id,event_data,created_at&order=created_at.desc&limit=20');
+    if (!rows || rows.length === 0) {
+      el.innerHTML = '<div style="color:var(--muted2);font-size:12px;text-align:center;padding:12px;">No pending requests</div>';
+      badge.style.display = 'none'; return;
+    }
+    badge.textContent = rows.length; badge.style.display = 'inline';
+    const memberIds = [...new Set(rows.filter(r => r.member_id).map(r => r.member_id))];
+    let memberMap = {};
+    if (memberIds.length) {
+      const mems = await sbGet(`members?id=in.(${memberIds.map(encodeURIComponent).join(',')})&select=id,mobile`);
+      mems.forEach(m => { memberMap[m.id] = m.mobile; });
+    }
+    el.innerHTML = rows.map(row => {
+      const mobile = memberMap[row.member_id] || (row.event_data && row.event_data.mobile) || 'Unknown';
+      const isPinReset = row.event_type === 'pin_reset_request';
+      const label = isPinReset ? '🔑 PIN Reset' : '🔓 Unlock';
+      const labelColor = isPinReset ? 'var(--gold)' : 'var(--purple, #4a2a78)';
+      const actionBtn = isPinReset
+        ? `<button onclick="handlePinReset('${esc(row.member_id)}','${esc(row.id)}')" style="padding:6px 12px;border:none;border-radius:7px;background:var(--gold);color:#fff;font-size:11px;font-weight:700;font-family:'Space Grotesk',sans-serif;cursor:pointer;">🔑 Reset PIN</button>`
+        : `<button onclick="handleUnlock('${esc(row.member_id)}','${esc(row.id)}')" style="padding:6px 12px;border:none;border-radius:7px;background:#4a2a78;color:#fff;font-size:11px;font-weight:700;font-family:'Space Grotesk',sans-serif;cursor:pointer;">🔓 Unlock</button>`;
+      return `<div style="padding:10px 0;border-bottom:0.5px solid var(--border2);">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+          <span style="font-size:11px;font-weight:700;color:${labelColor};">${label}</span>
+          <span style="font-size:11px;color:var(--muted2);">${_pruAgo(row.created_at)}</span>
+        </div>
+        <div style="font-size:13px;font-weight:600;color:var(--text);margin-bottom:8px;">${esc(mobile)}</div>
+        <div style="display:flex;gap:6px;">
+          ${actionBtn}
+          <button onclick="dismissPinRequest('${esc(row.id)}')" style="padding:6px 12px;border:0.5px solid var(--border2);border-radius:7px;background:var(--bg3);color:var(--muted2);font-size:11px;font-weight:600;font-family:'Space Grotesk',sans-serif;cursor:pointer;">Dismiss</button>
+        </div>
+      </div>`;
+    }).join('');
+  } catch(e) { el.innerHTML = `<div style="color:var(--red);font-size:12px;">Error: ${esc(e.message)}</div>`; }
+}
+
+async function handlePinReset(memberId, auditId) {
+  if (!confirm('Clear this member\'s PIN? They will be asked to set a new one on next login.')) return;
+  try {
+    await sbPatch(`members?id=eq.${memberId}`, { pin_hash: null });
+    await sbPatch(`sessions?member_id=eq.${memberId}`, { is_active: false });
+    await sbDelete(`audit_log?id=eq.${auditId}`);
+    showToast('✅ PIN cleared — member can set a new one on next login');
+    loadPinUnlockRequests();
+  } catch(e) { showToast('❌ ' + e.message); }
+}
+
+async function handleUnlock(memberId, auditId) {
+  if (!confirm('Unlock this member\'s account?')) return;
+  try {
+    await sbPatch(`sessions?member_id=eq.${memberId}`, { locked_until: null, failed_attempts_today: 0 });
+    await sbDelete(`audit_log?id=eq.${auditId}`);
+    showToast('✅ Account unlocked');
+    loadPinUnlockRequests();
+  } catch(e) { showToast('❌ ' + e.message); }
+}
+
+async function dismissPinRequest(auditId) {
+  try {
+    await sbDelete(`audit_log?id=eq.${auditId}`);
+    loadPinUnlockRequests();
+  } catch(e) { showToast('❌ ' + e.message); }
+}
+
+function togglePruSection() {
+  const body = document.getElementById('pru-body');
+  const btn  = document.getElementById('pru-toggle-btn');
+  if (!body) return;
+  const open = body.style.display !== 'none';
+  body.style.display = open ? 'none' : 'block';
+  if (btn) btn.textContent = open ? '▸' : '▾';
+}
+
+function initPruObserver() {
+  // Observe the badge's style attribute directly — fires AFTER loadPinUnlockRequests()
+  // writes badge.style.display, avoiding a race with observing #pru-list's childList instead.
+  const badge = document.getElementById('pru-badge');
+  if (!badge) return;
+  new MutationObserver(() => {
+    const hasPending = badge.style.display !== 'none';
+    const body = document.getElementById('pru-body');
+    const btn  = document.getElementById('pru-toggle-btn');
+    if (body) {
+      body.style.display = hasPending ? 'block' : 'none';
+      if (btn) btn.textContent = hasPending ? '▾' : '▸';
+    }
+  }).observe(badge, { attributes: true, attributeFilter: ['style'] });
 }
 
 async function loadAccessRequests(statusFilter = 'pending') {
@@ -1836,11 +1994,27 @@ async function loadAccessRequests(statusFilter = 'pending') {
     // containing any character needing escaping (not guaranteed to always be a simple
     // alphanumeric string, e.g. for older/test rows) would produce a malformed filter the
     // database rejects outright.
-    const blocks = deviceIds.length ? await sbGet(`device_blocks?device_id=in.(${deviceIds.map(encodeURIComponent).join(',')})&scope=eq.requests&select=device_id,blocked_until`).catch(() => null) : [];
+    // checkpoint phase1_requests_members (2026-12-06) — added allDeviceReqs alongside the
+    // existing blocks lookup (same Promise.all pattern UAT uses for its "Trip 2"), to build
+    // the device-abuse warning badge below. Same scope=eq.requests + encodeURIComponent
+    // discipline already established for the blocks query; the embed uses members!member_id
+    // (not bare members(...)) for the same PGRST201-ambiguity reason already fixed above.
+    const [blocks, allDeviceReqs] = await Promise.all([
+      deviceIds.length ? sbGet(`device_blocks?device_id=in.(${deviceIds.map(encodeURIComponent).join(',')})&scope=eq.requests&select=device_id,blocked_until`).catch(() => null) : Promise.resolve([]),
+      deviceIds.length ? sbGet(`access_requests?device_id=in.(${deviceIds.map(encodeURIComponent).join(',')})&select=member_id,device_id,members!member_id(mobile)`).catch(() => []) : Promise.resolve([])
+    ]);
     if (gen !== _faReqGen) return;
     const now = Date.now();
     const devKnown = blocks !== null;
     const blockedDev = new Set((blocks || []).filter(b => !b.blocked_until || new Date(b.blocked_until).getTime() > now).map(b => b.device_id));
+    const devMap = {};
+    (allDeviceReqs || []).forEach(r => {
+      if (!r.device_id) return;
+      if (!devMap[r.device_id]) devMap[r.device_id] = { count: 0, mobiles: new Set() };
+      devMap[r.device_id].count++;
+      const mob = r.members && r.members.mobile;
+      if (mob) devMap[r.device_id].mobiles.add(mob.replace('+91', ''));
+    });
 
     const btn = (bg, fg, label, onclick) => `<button onclick="${onclick}" style="flex:1;min-width:70px;font-size:12px;font-weight:700;padding:7px;border:none;border-radius:8px;background:${bg};color:${fg};cursor:pointer;font-family:'Space Grotesk',sans-serif;">${label}</button>`;
     list.innerHTML = reqs.map(req => {
@@ -1863,6 +2037,10 @@ async function loadAccessRequests(statusFilter = 'pending') {
       else if (isRemoved) { labelText = 'REMOVED (ADMIN)'; labelColor = '#b45309'; }
       const label = `<span style="font-size:11px;font-weight:700;color:${labelColor};background:${labelColor}22;padding:3px 8px;border-radius:10px;white-space:nowrap;">${esc(labelText)}</span>`;
       const devIcon = req.device_type === 'mobile' ? '📱' : req.device_type === 'desktop' ? '🖥️' : '';
+      const dh = devMap[req.device_id];
+      const hasMultiple = dh && dh.count > 1;
+      const deviceBadge = hasMultiple
+        ? `<div style="margin:6px 0;padding:6px 8px;background:#fef3c7;border:1px solid #fcd34d;border-radius:6px;font-size:11px;color:#92400e;">⚠️ ${dh.count} requests from this device &nbsp;·&nbsp; Numbers tried: ${esc([...dh.mobiles].join(', ')) || '—'}</div>` : '';
       const mid = esc(req.member_id), rid = esc(req.id), did = esc(req.device_id || '');
       let actions = '';
       if (isPending || isRejected) {
@@ -1885,6 +2063,7 @@ async function loadAccessRequests(statusFilter = 'pending') {
           </div>
           ${label}
         </div>
+        ${deviceBadge}
         ${actions ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">${actions}</div>` : ''}
       </div>`;
     }).join('');
@@ -2296,9 +2475,17 @@ async function resetMemberPin(memberId){
 
 async function toggleTier(id, newTier){
   try {
-    await sbPatch(`members?id=eq.${id}`, {tier: newTier});
+    const m0 = allMembers.find(m=>m.id===id);
+    const patch = { tier: newTier };
+    // checkpoint phase1_requests_members (2026-12-06) — set acquisition_source only on the
+    // first free→paid upgrade; never overwrite an existing direct_paid/free_to_paid source
+    // (matches UAT's toggleTier exactly).
+    if (newTier === 'paid' && m0 && (m0.acquisition_source === 'free' || !m0.acquisition_source)) {
+      patch.acquisition_source = 'free_to_paid';
+    }
+    await sbPatch(`members?id=eq.${id}`, patch);
     const m = allMembers.find(m=>m.id===id);
-    if(m){ m.tier=newTier; renderMemberList(allMembers); }
+    if(m){ m.tier=newTier; if(patch.acquisition_source) m.acquisition_source=patch.acquisition_source; renderMemberList(allMembers); }
     showToast(`✓ Switched to ${newTier}`);
     openMemberDetail(id);
   } catch(e){ alert('Failed: '+e.message); }
@@ -2341,6 +2528,9 @@ async function addMember(){
       status: 'enabled',
       is_admin: false,
       tour_completed: false,
+      // checkpoint phase1_requests_members (2026-12-06) — acquisition_source set at creation,
+      // matches UAT's addMember exactly.
+      acquisition_source: tier === 'paid' ? 'direct_paid' : 'free',
       ...(subend ? {subscription_end: subend} : {})
     };
     await sbProxy('members', 'POST', body);
@@ -3189,6 +3379,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   // Init auth (TOTP first, then PIN)
   adminAuthInit();
+  initPruObserver(); // checkpoint phase1_requests_members (2026-12-06) — PIN Resets & Unlocks auto-expand
 
   // Keyboard support for TOTP and PIN screens
   document.addEventListener('keydown', (e) => {
