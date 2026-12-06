@@ -541,6 +541,17 @@ async function verifyPin(){
       showLoading(false);document.getElementById('pin-err').textContent='Account suspended. Contact @tusharview.';setTimeout(()=>{localStorage.clear();location.reload();},2500);
     }else if(d.locked){
       showLoading(false);pinBuffer='';updateDots('');localStorage.setItem('t2s_lock_until',d.locked_until);document.getElementById('pin-err').textContent='';document.getElementById('pin-lock').style.display='block';const m=Math.max(1,Math.ceil((new Date(d.locked_until)-new Date())/60000));document.getElementById('pin-lock').textContent=`Too many attempts. Locked for ${m} minute${m>1?'s':''}.`;document.getElementById('request-unlock-btn').style.display='inline-block';
+    }else if(d.limitReached){
+      // checkpoint prod_pin_crossdevice_bug (2026-12-06) — ported from UAT's login_uat.html
+      // verifyPin() (identical server response shape, same field name, already tested there).
+      // A correct PIN on a 3rd device was previously falling into the generic wrong-PIN branch
+      // below, since this field was never checked — showing a misleading "Incorrect PIN. 2
+      // attempts remaining." for a correctly-typed PIN that was actually rejected only because
+      // this member already has 2 active devices. No shake/error animation here (matches this
+      // file's own `locked` branch above, not UAT's — this isn't a wrong PIN, so the dots
+      // shaking would be just as misleading as the message it replaces).
+      showLoading(false);pinBuffer='';updateDots('');
+      document.getElementById('pin-err').textContent='Maximum concurrent login limit reached. Please log out from another device first.';
     }else{
       showLoading(false);pinBuffer='';
       for(let i=0;i<4;i++){const dd=document.getElementById(`d${i}`);dd.classList.add('error','shake');}
@@ -655,7 +666,14 @@ async function processSetupPin(){
       const did=getDeviceId();
       const res=await fetch(_PROD_PROXY.replace('/prod-sb','/setup-pin'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({member_id:currentMember.id,device_id:did,pin:setupBuffer})});
       const d=await res.json();
-      if(!d.success){showLoading(false);document.getElementById('setup-err').textContent='Failed to save PIN. Please try again.';setupBuffer='';setupFirstPin='';setupStep=1;updateDots('','sd');return;}
+      // checkpoint prod_pin_crossdevice_fix (2026-12-06) — same class of gap as verifyPin()'s
+      // own limitReached fix just above: /setup-pin can also return limitReached:true (member
+      // already has 2 active devices) and this used to show the same generic "Failed to save
+      // PIN" message, same as every other failure reason. Scoped to only this one field, same
+      // as the verifyPin() fix — not expanding to the other distinct failure reasons this route
+      // can return (disabled/deviceMismatch/pinExistsElsewhere/alreadySet), which are a separate,
+      // unrequested scope.
+      if(!d.success){showLoading(false);document.getElementById('setup-err').textContent=d.limitReached?'Maximum concurrent login limit reached. Please log out from another device first.':'Failed to save PIN. Please try again.';setupBuffer='';setupFirstPin='';setupStep=1;updateDots('','sd');return;}
       if(d.sessionToken)localStorage.setItem('t2s_member_token',d.sessionToken);
       localStorage.setItem('t2s_last_login',Date.now().toString());
       // checkpoint tier_free_access_display_fix (2026-12-06) — same corrected rule as verifyPin()
