@@ -841,7 +841,16 @@ async function sbFetch(path, opts = {}) {
 // checkpoint — same admin-token gate as members/sessions (see isAdminCaller check below).
 const PROD_SB_RULES = {
   members:            ['GET', 'PATCH', 'POST'],
-  sessions:           ['GET', 'PATCH', 'POST'],
+  // checkpoint gap1_production_port (2026-12-06, Tushar's explicit ask) — DELETE added.
+  // resetMemberPin() (index.html:2798-2806) deletes a member's session row(s) outright
+  // ("they will be asked to set a new PIN on next login") — this call was already being
+  // written in the codebase but had no matching allowlist entry, so it was silently
+  // rejected with 403 before ever reaching Supabase (confirmed by direct read of
+  // _sbProxyAllowed below, not assumed). Still admin-only: this table is already gated by
+  // the separate isAdminCaller check above this allowlist (members/sessions/access_requests/
+  // audit_log/device_blocks/feature_flags all require a proven admin token for every
+  // method) — this only adds one more method a caller who already cleared that gate may use.
+  sessions:           ['GET', 'PATCH', 'POST', 'DELETE'],
   posts:              ['GET', 'PATCH', 'POST'],
   post_shares:        ['GET', 'POST', 'DELETE'],
   push_subscriptions: ['GET', 'POST', 'DELETE'],
@@ -924,6 +933,14 @@ function _validateProdMemberToken(token) {
   if (!entry) return null;
   if (Date.now() > entry.expiresAt) { _prodMemberSessionTokens.delete(token); _prodMemberDeviceTokens.delete(entry.deviceId); return null; }
   return entry;
+}
+// checkpoint gap1_production_port (2026-12-06) — Production equivalent of UAT's
+// _revokeMemberDeviceToken (server.js:286). Called only after Supabase confirms the matching
+// sessions row was actually updated (see /prod-sb's sessions-PATCH handling below) — never on
+// a bare request claim, so this always revokes exactly the device whose row just changed.
+function _revokeProdMemberDeviceToken(deviceId) {
+  const old = _prodMemberDeviceTokens.get(deviceId);
+  if (old) { _prodMemberSessionTokens.delete(old); _prodMemberDeviceTokens.delete(deviceId); }
 }
 
 // Production port of UAT's checkpoint session_24h (_uatFreshActiveSessions) — ported, not
@@ -7932,6 +7949,20 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
           if (!_alMatch) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return; }
           _fwdPath = `audit_log?id=eq.${_alMatch[1]}&event_type=in.(pin_reset_request,unlock_request)`;
         }
+        // checkpoint gap1_resetpin_delete (2026-12-06, Codex post-review round 1, NON-BLOCKING
+        // finding) — the allowlist above only checked table+method for the new `sessions`
+        // DELETE permission, same as every other entry in PROD_SB_RULES — it never restricts
+        // WHICH rows a path may target. An admin-proven caller could otherwise send a broad or
+        // empty filter (e.g. `sessions?is_active=eq.true`, or no filter at all) and delete far
+        // more than one member's sessions. Same narrowing discipline as audit_log's DELETE just
+        // above: the client sends plain `sessions?member_id=eq.<uuid>` (resetMemberPin()'s own,
+        // real, only call shape — confirmed by direct grep, Codex-reviewed as the sole sessions
+        // DELETE caller in the project), and the server — never the client — is the one that
+        // enforces this is the ONLY shape a sessions DELETE may take before forwarding.
+        if (_sbProxyTable(path) === 'sessions' && String(method || 'GET').toUpperCase() === 'DELETE') {
+          const _sessDelMatch = /^sessions\?member_id=eq\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(path);
+          if (!_sessDelMatch) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return; }
+        }
         const fwdHeaders = { 'apikey': SB_KEY, 'Authorization': `Bearer ${SB_KEY}`, 'Content-Type': 'application/json', 'Prefer': 'return=representation', ...xh };
         const sbRes = await fetch(`${SB_URL}/rest/v1/${_fwdPath}`, { method, headers: fwdHeaders, ...(reqBody ? { body: reqBody } : {}) });
         const text = await sbRes.text();
@@ -7945,6 +7976,47 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
         let rows = null;
         try { rows = text ? JSON.parse(text) : []; } catch { rows = null; }
         if (Array.isArray(rows)) {
+          // checkpoint gap1_production_port (2026-12-06) — Production port of UAT's Gap 1 hook
+          // (server.js:7633-7641 / :7811-7817). Blocking a device or logging a member out
+          // (blockMemberDevice()/memberLogoutAll()/handlePinReset()/_mgLogoutDevices() in
+          // Trading_Bot/index.html, all PATCH this table through this exact forwarding block,
+          // all sending exactly `{ is_active: false }`) must kill that device's live login pass
+          // immediately, not just flip the database row. Keyed on the device_id Supabase's own
+          // response confirms was actually updated (never on sbRes.ok alone, which is also true
+          // for a zero-row match) — same discipline as UAT's hook.
+          // checkpoint gap1_production_port (2026-12-06, Codex post-review round 1, BLOCKER
+          // fix) — memberLogoutAll() PATCHes every active session for a member (no device_id
+          // filter), so Supabase can confirm more than one updated row (up to the 2-device
+          // limit). Revoking only rows[0] left a second device still logged in. Now revokes
+          // every confirmed row's own device_id, not just the first.
+          // checkpoint gap1_production_port (2026-12-06, self-caught before reporting "no
+          // impact" to Tushar) — `handleUnlock()` (index.html:2071-2079) ALSO PATCHes this same
+          // table+method with NO device_id filter, but sends `{ locked_until: null,
+          // failed_attempts_today: 0 }` — clearing a PIN lockout, not logging anyone out. The
+          // original `table === 'sessions' && m === 'PATCH'` condition could not tell these
+          // apart: unlocking a member with one locked-out device would have ALSO silently
+          // killed a live, currently-in-use session token on their OTHER device. Fixed by
+          // checking the exact request body UAT's own hook already keys on — mirroring UAT's
+          // `finalBody === JSON.stringify({ is_active: false })` check exactly, same discipline,
+          // not a new pattern. reqBody is the literal, unmodified string the client sent
+          // (destructured once above, never reassigned — confirmed by direct read before this
+          // fix) — a client cannot forge this to look like a deactivation without actually
+          // sending one, since the same string is what Supabase itself executes.
+          // checkpoint gap1_production_port (2026-12-06, Tushar's explicit ask) —
+          // resetMemberPin() (index.html:2798-2806) DELETEs this member's session row(s)
+          // outright ("they will be asked to set a new PIN on next login"). Confirmed by direct
+          // grep this is the ONLY sessions DELETE call site anywhere in Trading_Bot/index.html
+          // (the other DELETE in that file targets keep_alive_log, a different table) — so
+          // table==='sessions' && m==='DELETE' is unambiguous, no body-shape check needed the
+          // way PATCH needed one (a delete of the session row is inherently a logout, there is
+          // no "delete but don't log out" variant to accidentally catch). Same row-confirmed,
+          // loop-every-row discipline as the PATCH case below.
+          const _gap1IsDeactivation = reqBody === JSON.stringify({ is_active: false });
+          if (table === 'sessions' && ((m === 'PATCH' && _gap1IsDeactivation) || m === 'DELETE')) {
+            for (const r of rows) {
+              if (r && typeof r.device_id === 'string') _revokeProdMemberDeviceToken(r.device_id);
+            }
+          }
           if (table === 'sessions' && m === 'GET') rows = _stripSessionsPinHash(table, rows);
           if (table === 'posts' && m === 'GET' && !isAdminCaller) rows = await _prodRedactPostsForFreeViewer(rows);
           res.writeHead(200, { 'Content-Type': 'application/json' });
