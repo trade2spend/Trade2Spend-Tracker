@@ -243,7 +243,14 @@ html,body{height:100%;font-family:'Plus Jakarta Sans',sans-serif;overflow:hidden
       <div class="pin-lock-msg" id="pin-lock"></div>
       <button id="request-unlock-btn" onclick="requestUnlock()" style="display:none;margin-top:8px;padding:8px 18px;background:#4a2a78;color:#fff;border:none;border-radius:8px;font-size:12px;font-weight:600;font-family:'Plus Jakarta Sans',sans-serif;cursor:pointer;">🔓 Request Unlock</button>
       <div id="unlock-sent-msg" style="display:none;font-size:11px;color:#059669;margin-top:6px;">✓ Unlock request sent to admin.</div>
-      <span class="pin-forgot" onclick="forgotPin()">Forgot PIN? Contact @tusharview</span>
+      <span class="pin-forgot" onclick="forgotPin()">Forgot PIN?</span>
+      <div id="forgot-pin-section" style="display:none;margin-top:10px;padding:12px;background:#f3f0f8;border-radius:10px;text-align:left;">
+        <div style="font-size:11px;color:#9ca3af;margin-bottom:6px;">Submit a reset request — admin will clear your PIN so you can set a new one.</div>
+        <div style="font-size:12px;font-weight:700;color:#4a2a78;margin-bottom:8px;" id="forgot-pin-mobile"></div>
+        <div id="forgot-pin-timer" style="font-size:11px;color:#d97706;margin-bottom:6px;display:none;"></div>
+        <button id="forgot-pin-btn" onclick="submitPinResetRequest()" style="width:100%;padding:9px;background:#4a2a78;color:#fff;border:none;border-radius:8px;font-size:12px;font-weight:700;font-family:'Plus Jakarta Sans',sans-serif;cursor:pointer;">Submit Reset Request</button>
+        <div id="forgot-pin-msg" style="font-size:11px;margin-top:6px;display:none;"></div>
+      </div>
       <span class="pin-switch" onclick="switchAccount()">← Back to login options</span>
     </div>
   </div>
@@ -499,7 +506,15 @@ async function checkMobile(){
 }
 
 function updateDots(buf,pfx='d'){for(let i=0;i<4;i++){const d=document.getElementById(`${pfx}${i}`);if(!d)return;d.classList.toggle('filled',i<buf.length);d.classList.remove('error','shake');}}
-function pinKey(k){if(pinBuffer.length>=4)return;const lk=localStorage.getItem('t2s_lock_until');if(lk&&new Date()<new Date(lk))return;pinBuffer+=k;updateDots(pinBuffer);if(pinBuffer.length===4)setTimeout(verifyPin,120);}
+// checkpoint phase1_requests_members (2026-12-06, G1-4 fix) — removed the unscoped
+// t2s_lock_until check (pinkey_unscoped_lock_fix, matching UAT): it only ever compared
+// against this device's own locally-cached lockout time, which never updates when an admin
+// clears the real lock server-side — so an unlocked member's own device kept silently
+// swallowing every keypress until the stale local timer happened to pass. /verify-pin
+// already independently re-reads the real, current lock from the database on every single
+// attempt (confirmed directly in server.js) and rejects correctly on its own — this client
+// check was always redundant, and had become actively wrong.
+function pinKey(k){if(pinBuffer.length>=4)return;pinBuffer+=k;updateDots(pinBuffer);if(pinBuffer.length===4)setTimeout(verifyPin,120);}
 function pinDel(){pinBuffer=pinBuffer.slice(0,-1);updateDots(pinBuffer);document.getElementById('pin-err').textContent='';}
 // checkpoint wp3_priority_a (2026-11-28, isolated candidate) — PIN compare moved server-side.
 // Previously this function fetched session.pin_hash directly and compared it client-side to a
@@ -536,7 +551,94 @@ async function verifyPin(){
     }
   }catch(e){showLoading(false);pinBuffer='';updateDots('');document.getElementById('pin-err').textContent='Verification failed. Check connection.';}
 }
-function forgotPin(){window.open('https://t.me/tusharview','_blank');}
+// checkpoint phase1_requests_members (2026-12-06) — port of UAT's forgotPin()/
+// _startForgotPinCountdown()/submitPinResetRequest(), same logic, same checks (device must
+// have a prior login, 2h resend cooldown, admin-already-reset shortcut), only route names
+// and localStorage keys adapted to Production's own. Known characteristic carried over
+// unchanged from UAT (not something introduced here): submitting actually requires this
+// device to currently have an active lock on the server (Gap 3's ownership check, inside
+// /prod-audit-event) — a member who hasn't yet triggered a lockout will see "Failed to
+// send" rather than a more specific message, same as UAT's own behavior today.
+function forgotPin(){
+  const section=document.getElementById('forgot-pin-section');
+  const visible=section.style.display==='none';
+  section.style.display=visible?'block':'none';
+  if(!visible)return;
+  const mob=currentMobile||'+91'+(localStorage.getItem('t2s_mobile')||'');
+  document.getElementById('forgot-pin-mobile').textContent='📱 '+mob;
+  const btn=document.getElementById('forgot-pin-btn');
+  const timerEl=document.getElementById('forgot-pin-timer');
+  const msgEl=document.getElementById('forgot-pin-msg');
+  msgEl.style.display='none';
+  timerEl.style.display='none';
+  btn.disabled=true;btn.style.opacity='0.5';btn.textContent='Checking…';
+  const mid=currentMember?currentMember.id:(localStorage.getItem('t2s_member_id')||null);
+  const did=getDeviceId();
+  if(!mid){
+    timerEl.innerHTML='Cannot verify your identity. Contact <a href="https://t.me/tusharview" target="_blank" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@tusharview</a> on Telegram.';
+    timerEl.style.display='block';btn.textContent='Submit Reset Request';return;
+  }
+  Promise.all([
+    _p4('/prod-lock-status',{member_id:mid,device_id:did}),
+    _p4('/prod-resolve-member',{member_id:mid})
+  ]).then(([sessionsResp,memberResp])=>{
+    if(sessionsResp===null||memberResp===null){btn.disabled=false;btn.style.opacity='1';btn.textContent='Submit Reset Request';return;}
+    btn.textContent='Submit Reset Request';btn.onclick=submitPinResetRequest;
+    if(!sessionsResp||!sessionsResp.session_exists){
+      timerEl.innerHTML='PIN reset is only allowed from a device you have previously logged in on. Contact <a href="https://t.me/tusharview" target="_blank" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@tusharview</a> on Telegram.';
+      timerEl.style.display='block';btn.disabled=true;btn.style.opacity='0.5';return;
+    }
+    if(memberResp&&memberResp.exists&&!memberResp.pin_hash){
+      timerEl.style.color='#059669';
+      timerEl.textContent='Your PIN has been reset by admin.';
+      timerEl.style.display='block';
+      btn.disabled=false;btn.style.opacity='1';btn.textContent='Set New PIN →';
+      btn.onclick=function(){document.getElementById('forgot-pin-section').style.display='none';showScreen('screen-setup');};
+      return;
+    }
+    const lastAt=parseInt(localStorage.getItem('t2s_pin_reset_at')||'0');
+    const TWO_HOURS=2*60*60*1000;
+    if(lastAt&&Date.now()-lastAt<TWO_HOURS){
+      _startForgotPinCountdown(TWO_HOURS-(Date.now()-lastAt));
+    }else{
+      timerEl.style.display='none';btn.disabled=false;btn.style.opacity='1';
+    }
+  }).catch(()=>{btn.disabled=false;btn.style.opacity='1';btn.textContent='Submit Reset Request';});
+}
+function _startForgotPinCountdown(remMs){
+  const timerEl=document.getElementById('forgot-pin-timer');
+  const btn=document.getElementById('forgot-pin-btn');
+  let rem=remMs;
+  let _iv;
+  function _upd(){
+    if(rem<=0){clearInterval(_iv);timerEl.style.display='none';btn.disabled=false;btn.style.opacity='1';btn.textContent='Submit Reset Request';btn.onclick=submitPinResetRequest;return;}
+    const h=Math.floor(rem/3600000);const m=Math.ceil((rem%3600000)/60000);
+    timerEl.style.color='#d97706';
+    timerEl.textContent='Request already submitted.';
+    timerEl.style.display='block';btn.disabled=true;btn.style.opacity='0.5';
+    btn.textContent=`Retry in ${h>0?h+'h ':''}${m}m`;
+  }
+  _upd();
+  _iv=setInterval(()=>{rem-=30000;_upd();},30000);
+}
+async function submitPinResetRequest(){
+  const btn=document.getElementById('forgot-pin-btn');
+  const msg=document.getElementById('forgot-pin-msg');
+  btn.disabled=true;btn.textContent='Sending…';
+  try{
+    const mid=currentMember?currentMember.id:(localStorage.getItem('t2s_member_id')||null);
+    const mob=currentMobile||'+91'+(localStorage.getItem('t2s_mobile')||'');
+    const _ar=await _p4('/prod-audit-event',{event_type:'pin_reset_request',member_id:mid,device_id:getDeviceId(),device_type:/Mobi|Android/i.test(navigator.userAgent)?'mobile':'desktop',event_data:{mobile:mob}});
+    if(!_ar||!_ar.success)throw new Error('audit_write_failed');
+    localStorage.setItem('t2s_pin_reset_at',Date.now().toString());
+    localStorage.removeItem('t2s_last_login');
+    msg.style.color='#059669';msg.textContent='✓ Request submitted. Admin will reset your PIN shortly.';msg.style.display='block';
+    btn.style.display='none';document.getElementById('forgot-pin-timer').style.display='none';
+  }catch(e){
+    btn.disabled=false;btn.textContent='Submit Reset Request';
+    msg.style.color='#dc2626';msg.textContent='Failed to send. Check connection.';msg.style.display='block';
+  }
+}
 
 function setupKey(k){if(setupBuffer.length>=4)return;setupBuffer+=k;updateDots(setupBuffer,'sd');if(setupBuffer.length===4)setTimeout(processSetupPin,120);}
 function setupDel(){setupBuffer=setupBuffer.slice(0,-1);updateDots(setupBuffer,'sd');document.getElementById('setup-err').textContent='';}
@@ -592,10 +694,19 @@ document.addEventListener('keydown',function(e){
   if(pv){if(e.key>='0'&&e.key<='9'){e.preventDefault();pinKey(e.key);}else if(e.key==='Backspace'){e.preventDefault();pinDel();}}
   else if(sv){if(e.key>='0'&&e.key<='9'){e.preventDefault();setupKey(e.key);}else if(e.key==='Backspace'){e.preventDefault();setupDel();}}
 });
+// checkpoint phase1_requests_members (2026-12-06) — now calls /prod-audit-event instead of
+// the retired /request-unlock + Telegram buttons. Same button, same UI, only the request
+// target and shape changed. The server's own ownership check (Gap 3) requires a genuine,
+// currently-active lock for this exact member+device pair — already true whenever this
+// button is visible at all, since it only ever shows after a real server-reported lock.
 async function requestUnlock(){
   const btn=document.getElementById('request-unlock-btn');btn.disabled=true;btn.textContent='Sending…';
-  try{const mid=localStorage.getItem('t2s_member_id')||'';const mob=localStorage.getItem('t2s_mobile')||'';await fetch('https://api.trade2spend.com/request-unlock',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({memberId:mid,mobile:mob,deviceInfo:{platform:navigator.platform,userAgent:navigator.userAgent.slice(0,100)}})});btn.style.display='none';document.getElementById('unlock-sent-msg').style.display='block';}
-  catch(e){btn.disabled=false;btn.textContent='🔓 Request Unlock';}
+  try{
+    const mid=localStorage.getItem('t2s_member_id')||'';const mob=localStorage.getItem('t2s_mobile')||'';
+    const r=await _p4('/prod-audit-event',{event_type:'unlock_request',member_id:mid,device_id:getDeviceId(),device_type:/Mobi|Android/i.test(navigator.userAgent)?'mobile':'desktop',event_data:{mobile:mob}});
+    if(r&&r.success){btn.style.display='none';document.getElementById('unlock-sent-msg').style.display='block';}
+    else{btn.disabled=false;btn.textContent='🔓 Request Unlock';}
+  }catch(e){btn.disabled=false;btn.textContent='🔓 Request Unlock';}
 }
 function checkDisclaimer(){const today=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());if(localStorage.getItem('t2s_disclaimer_date')!==today)document.getElementById('sebi-modal').style.display='flex';}
 function dismissDisclaimer(){const today=new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());localStorage.setItem('t2s_disclaimer_date',today);document.getElementById('sebi-modal').style.display='none';}
