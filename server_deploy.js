@@ -847,8 +847,15 @@ const PROD_SB_RULES = {
   push_subscriptions: ['GET', 'POST', 'DELETE'],
   read_receipts:      ['GET', 'POST'],
   access_requests:    ['GET', 'PATCH'],
-  audit_log:          ['GET', 'POST'],
+  // checkpoint phase1_requests_members (2026-12-06) — DELETE added: the new PIN Resets &
+  // Unlocks queue removes a processed audit_log row after acting on it (same pattern UAT uses).
+  audit_log:          ['GET', 'POST', 'DELETE'],
   device_blocks:      ['GET', 'POST', 'DELETE'],
+  // checkpoint phase1_requests_members (2026-12-06) — "Enable Requests" kill-switch, admin-only
+  // like the 3 tables above. Only one row is ever read/written here (key=free_access_requests_enabled);
+  // no extra per-row validator added, same simple table+method model already used for the
+  // other 3 admin-only tables above.
+  feature_flags:      ['GET', 'PATCH'],
 };
 // checkpoint uat_door3_posts_admin_sb (2026-11-24) — UAT_SB_RULES removed along with /uat-sb
 // itself; admin_uat.html's posts calls now go through /uat-admin-sb's own rules (_UAT_ADMIN_RULES
@@ -4567,33 +4574,12 @@ async function handleCallback(cb) {
     if (!state.trades[tid]) { await tgAnswer(cbId, 'Not found'); return; }
     await tgAnswer(cbId, ''); await tgSend(fmtTrade(state.trades[tid], '📊 <b>MANAGING POSITION</b>'), tradeKeyboard(tid)); return;
   }
-  // ── MEMBER UNLOCK CALLBACKS ──────────────────────────────────────────────
-  if (action.startsWith('unlock_member_')) {
-    const memberId = action.slice('unlock_member_'.length);
-    await tgAnswer(cbId, 'Unlocking...');
-    try {
-      if (SB_KEY) {
-        await fetch(`${SB_URL}/rest/v1/sessions?member_id=eq.${memberId}`, {
-          method: 'PATCH',
-          headers: { 'apikey': SB_KEY, 'Authorization': `Bearer ${SB_KEY}`, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
-          body: JSON.stringify({ locked_until: null, failed_attempts_today: 0 })
-        });
-      }
-      await tgEdit(msgId, '✅ <b>Member Unlocked</b>\nThey can now log in again.', { inline_keyboard: [] });
-    } catch(e) { await tgAnswer(cbId, 'Error: ' + e.message); }
-    return;
-  }
-  if (action.startsWith('ignore_unlock_')) {
-    await tgAnswer(cbId, 'Ignored');
-    await tgEdit(msgId, '🚫 <b>Unlock request ignored.</b>', { inline_keyboard: [] });
-    return;
-  }
-  if (action.startsWith('msg_member_')) {
-    const mobile = action.slice('msg_member_'.length);
-    await tgAnswer(cbId, '');
-    await tgSend(`📱 <b>Member Mobile:</b> <code>${mobile}</code>\nContact them directly via phone/WhatsApp.`);
-    return;
-  }
+  // checkpoint phase1_requests_members (2026-12-06, owner-decided) — the old
+  // unlock_member_/ignore_unlock_/msg_member_ Telegram callbacks (and the /request-unlock
+  // route that sent them) are retired here. Telegram is outbound-only now; member unlock
+  // happens exclusively via the in-app "PIN Resets & Unlocks" queue. /unlock_admin (the
+  // owner's own admin-PIN unlock command) and every other callback in this dispatcher are
+  // untouched — confirmed distinct, no shared code with the 3 branches removed above.
 
   // ── ADMIN PIN RESET FLOW ─────────────────────────────────────────────────────
   // checkpoint admin_pin_multi_identity (2026-10-21) — both callbacks now carry
@@ -5940,37 +5926,9 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  // Member unlock request — POST /request-unlock
-  if (req.method === 'POST' && urlPath === '/request-unlock') {
-    let body = '';
-    req.on('data', c => { body += c; });
-    req.on('end', async () => {
-      res.setHeader('Access-Control-Allow-Origin', '*');
-      res.setHeader('Content-Type', 'application/json');
-      let data = {};
-      try { data = JSON.parse(body); } catch {}
-      const { memberId, mobile, name, deviceInfo } = data;
-      if (!memberId || !mobile) { res.writeHead(400); res.end(JSON.stringify({ ok: false })); return; }
-      // Rate-limit: one alert per memberId per 5 min
-      const lockKey = `unlock_req_${memberId}`;
-      if (!kvLock(lockKey, 300)) { res.writeHead(200); res.end(JSON.stringify({ ok: true, message: 'Already sent recently' })); return; }
-      const deviceStr = deviceInfo ? `${deviceInfo.platform || ''} · ${(deviceInfo.userAgent || '').slice(0,60)}` : 'Unknown device';
-      await tgSend(
-        `🔒 <b>Unlock Request</b>\n━━━━━━━━━━━━━━━━━━\n` +
-        `<b>Mobile:</b> <code>${mobile}</code>\n` +
-        `<b>Name:</b> ${name || 'Unknown'}\n` +
-        `<b>Device:</b> ${deviceStr}\n` +
-        `<b>Time:</b> ${istTime()} IST`,
-        { inline_keyboard: [[
-          { text: '🔓 Unlock',         callback_data: `unlock_member_${memberId}` },
-          { text: '❌ Ignore',          callback_data: `ignore_unlock_${memberId}` },
-          { text: '💬 Message Member', callback_data: `msg_member_${mobile}` }
-        ]]}
-      );
-      res.writeHead(200); res.end(JSON.stringify({ ok: true, message: 'Unlock request sent to admin' }));
-    });
-    return;
-  }
+  // checkpoint phase1_requests_members (2026-12-06, owner-decided) — POST /request-unlock
+  // retired here (its 3 Telegram-button callbacks were removed earlier in this same
+  // checkpoint). login.html's requestUnlock() now calls /prod-audit-event instead.
 
   // Admin PWA lock alert — POST /admin-alert
   if (req.method === 'POST' && urlPath === '/admin-alert') {
@@ -7290,7 +7248,7 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
   // deliberately NOT touched by this checkpoint — trading_bot_v8.py calls that route
   // directly (3 call sites) and nothing here depends on or conflicts with it; the new
   // in-app admin Requests tab writes access_requests directly via /prod-sb instead.
-  const _PROD_P4_ROUTES = ['/prod-resolve-member', '/prod-lock-status', '/prod-access-request-status', '/prod-submit-access-request'];
+  const _PROD_P4_ROUTES = ['/prod-resolve-member', '/prod-lock-status', '/prod-access-request-status', '/prod-submit-access-request', '/prod-audit-event'];
   if (req.method === 'OPTIONS' && _PROD_P4_ROUTES.includes(urlPath)) {
     res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type' });
     res.end(); return;
@@ -7376,6 +7334,15 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
           const deviceType = String(parsed.device_type || '') === 'mobile' ? 'mobile' : 'desktop';
           if (!/^\+91\d{10}$/.test(mobile) || !name || !consentText || !deviceId) { res.end(JSON.stringify({ success: false })); return; }
 
+          // checkpoint phase1_requests_members (2026-12-06, owner-decided) — real server-side
+          // kill-switch, not just the admin-UI-only toggle UAT itself has. Fails OPEN on a
+          // lookup error: this flag is about pausing intake, not a security control, so a
+          // transient read failure must never block a real applicant (owner's explicit call).
+          const _flagRows = await sbFetch(`feature_flags?key=eq.free_access_requests_enabled&select=value`, { method: 'GET' }).catch(() => null);
+          if (Array.isArray(_flagRows) && _flagRows.length && _flagRows[0].value === false) {
+            res.end(JSON.stringify({ success: false, requestsDisabled: true })); return;
+          }
+
           // checkpoint stage1_core_request_port (2026-12-05, Codex-found) — scoped to
           // scope=eq.requests explicitly. UAT's own source route has this same unscoped
           // lookup, but Production's device_blocks table will later also hold scope='app'
@@ -7430,6 +7397,41 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
           await tgSend(`📥 <b>Free Access Request</b>\n\nMobile: <code>${mobile}</code>\nName: <b>${name}</b>\nRequested: ${istNow}\n\nOpen the admin app's Requests tab to review.`);
 
           res.end(JSON.stringify({ success: true, member_id: memberId }));
+          return;
+        }
+
+        // ── POST /prod-audit-event {event_type, member_id, device_id, device_type, event_data} ──
+        // checkpoint phase1_requests_members (2026-12-06) — port of /uat-audit-event, same
+        // validation verbatim (strict event_type allowlist, Gap 3's active-lockout ownership
+        // check below), only sbFetchUat -> sbFetch. Feeds the admin's new PIN Resets & Unlocks
+        // queue. Replaces both the old bare Telegram "Forgot PIN" link and the old
+        // /request-unlock Telegram-button flow (both retired as part of this same checkpoint).
+        if (urlPath === '/prod-audit-event') {
+          const eventType = String(parsed.event_type || '');
+          if (eventType !== 'pin_reset_request' && eventType !== 'unlock_request') { res.end(JSON.stringify({ success: false })); return; }
+          const memberId = String(parsed.member_id || '');
+          const deviceId = String(parsed.device_id || '');
+          if (!_UAT_UUID_RE.test(memberId) || !deviceId) { res.end(JSON.stringify({ success: false })); return; }
+          // checkpoint phase1_requests_members / Gap 3 (2026-12-06) — ownership check ported
+          // verbatim from UAT's gap3_active_lockout_check. Fails CLOSED: a non-array response,
+          // empty result, or missing/expired/invalid locked_until all reject — never silently
+          // proceeds. _isLocked computed the same way /prod-lock-status does and negated as a
+          // boolean (not a hand-written inverse comparison) — a naive `<=` negation is NOT the
+          // correct negation of `> new Date()` once an invalid locked_until is possible, since
+          // every comparison against an invalid Date is false in JS, `<=` included (the exact
+          // bug UAT's own pre-implementation review caught and fixed; avoided here by
+          // construction, not re-introduced). Does not prove device possession — the admin's
+          // own approval step on the resulting queue entry remains the real control; this only
+          // narrows who can generate an entry to a device with a genuine, currently-active lock.
+          const _lockRows = await sbFetch(`sessions?member_id=eq.${memberId}&device_id=eq.${encodeURIComponent(deviceId)}&select=locked_until`);
+          if (!Array.isArray(_lockRows) || !_lockRows.length) { res.end(JSON.stringify({ success: false })); return; }
+          const _lockedUntil = _lockRows[0].locked_until;
+          const _isLocked = !!(_lockedUntil && new Date(_lockedUntil) > new Date());
+          if (!_isLocked) { res.end(JSON.stringify({ success: false })); return; }
+          const deviceType = String(parsed.device_type || '') === 'mobile' ? 'mobile' : 'desktop';
+          const eventData = (parsed.event_data && typeof parsed.event_data === 'object' && !Array.isArray(parsed.event_data)) ? parsed.event_data : {};
+          const written = await sbFetch('audit_log', { method: 'POST', body: JSON.stringify({ event_type: eventType, member_id: memberId, device_id: deviceId, device_type: deviceType, event_data: eventData }) });
+          res.end(JSON.stringify({ success: Array.isArray(written) && written.length > 0 }));
           return;
         }
 
@@ -7885,7 +7887,7 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
         // access_requests/audit_log/device_blocks, the 3 tables newly added to PROD_SB_RULES
         // above for the ported admin Requests/Members/Devices tabs. Same treatment as
         // members/sessions: admin-only, every method, no legacy-secret-alone fallback.
-        if (['members', 'sessions', 'access_requests', 'audit_log', 'device_blocks'].includes(_tableForAdminGate) && !isAdminCaller) {
+        if (['members', 'sessions', 'access_requests', 'audit_log', 'device_blocks', 'feature_flags'].includes(_tableForAdminGate) && !isAdminCaller) {
           // checkpoint admin_auth_gaps_fix (2026-12-06) — `reason` added so the client can
           // tell "your admin pass is missing/expired" apart from the other, unrelated 403
           // below (a disallowed table/method/field shape) without guessing from the status
@@ -7917,8 +7919,21 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
         if (!_sbProxyAllowed(PROD_SB_RULES, path, method) || _sbProxyBlocksSensitiveFieldsProd(path, method, reqBody, isAdminCaller)) {
           res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return;
         }
+        // checkpoint phase1_requests_members (2026-12-06) — audit_log DELETE is narrowed to
+        // ONLY ever target a pin_reset_request/unlock_request queue row, matching UAT's own
+        // server-enforced restriction (appendFilter). audit_log also holds permanent records
+        // (sebi_consent, access_approved, etc.) that must never be deletable through this
+        // generic path — the allowlist above only checked table+method, not which row. The
+        // client sends plain `audit_log?id=eq.<uuid>` (same shape the admin UI already uses);
+        // the server — never the client — appends the event_type restriction before forwarding.
+        let _fwdPath = path;
+        if (_sbProxyTable(path) === 'audit_log' && String(method || 'GET').toUpperCase() === 'DELETE') {
+          const _alMatch = /^audit_log\?id=eq\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(path);
+          if (!_alMatch) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return; }
+          _fwdPath = `audit_log?id=eq.${_alMatch[1]}&event_type=in.(pin_reset_request,unlock_request)`;
+        }
         const fwdHeaders = { 'apikey': SB_KEY, 'Authorization': `Bearer ${SB_KEY}`, 'Content-Type': 'application/json', 'Prefer': 'return=representation', ...xh };
-        const sbRes = await fetch(`${SB_URL}/rest/v1/${path}`, { method, headers: fwdHeaders, ...(reqBody ? { body: reqBody } : {}) });
+        const sbRes = await fetch(`${SB_URL}/rest/v1/${_fwdPath}`, { method, headers: fwdHeaders, ...(reqBody ? { body: reqBody } : {}) });
         const text = await sbRes.text();
         if (!sbRes.ok) {
           res.writeHead(sbRes.status, { 'Content-Type': 'application/json' });
