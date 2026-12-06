@@ -8345,7 +8345,7 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
           // exact string match; forward only the rebuilt path, never the client's raw one.
           if (m === 'GET') {
             const q = new URLSearchParams(path.split('?')[1] || '');
-            const _memberFieldAllowlist = ['tier', 'is_admin', 'status', 'tour_completed'];
+            const _memberFieldAllowlist = ['tier', 'is_admin', 'status', 'tour_completed', 'free_access'];
             const selectFields = (q.get('select') || '').split(',').filter(Boolean);
             const fieldsOk = selectFields.length > 0 && selectFields.every(f => _memberFieldAllowlist.includes(f));
             const rebuiltPath = `members?id=eq.${entry.memberId}&select=${selectFields.join(',')}`;
