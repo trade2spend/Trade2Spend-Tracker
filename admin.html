@@ -2123,7 +2123,12 @@ async function loadBlockedDevices() {
   if (!list) return;
   list.innerHTML = '<div style="color:var(--muted);font-size:12px;">Loading...</div>';
   try {
-    const blocks = await sbGet('device_blocks?scope=eq.requests&select=*&order=blocked_at.desc');
+    // checkpoint phase1_requests_members (2026-12-06, live-incident fix) — the ported code
+    // referenced a column named blocked_at, which was never created by any migration in this
+    // project (confirmed by searching every .sql file here) — the real, actually-existing
+    // timestamp column on device_blocks is created_at. Confirmed live via the real error this
+    // produced: {"code":"42703",...,"message":"column device_blocks.blocked_at does not exist"}.
+    const blocks = await sbGet('device_blocks?scope=eq.requests&select=*&order=created_at.desc');
     if (!blocks.length) { list.innerHTML = '<div style="color:var(--muted);font-size:12px;text-align:center;padding:12px;">No blocked devices.</div>'; return; }
     list.innerHTML = blocks.map(b => {
       const when = b.blocked_at ? new Date(b.blocked_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
