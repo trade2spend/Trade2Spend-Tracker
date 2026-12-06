@@ -500,7 +500,7 @@ async function checkMobile(){
     }
     currentMobile=mobile;currentMember={id:d.memberId,tier,freeAccess};localStorage.setItem('t2s_mobile',inp);localStorage.setItem('t2s_member_id',d.memberId);showLoading(false);
     crossDeviceSessionId=null;
-    if(freeAccess&&tier!=='paid'){localStorage.setItem('t2s_mode','free');}
+    if(!(tier==='paid'||freeAccess)){localStorage.setItem('t2s_mode','free');}
     if(d.hasPin){if(await checkLock()){showScreen('screen-pin');return;}showScreen('screen-pin');}else{showScreen('screen-setup');}
   }catch(e){errEl.textContent='Unable to verify. Check your connection and try again.';errEl.classList.add('show');showLoading(false);document.getElementById('mobile-btn').disabled=false;}
 }
@@ -529,13 +529,12 @@ async function verifyPin(){
     const d=await res.json();
     if(d.success){
       failedAttempts=0;localStorage.removeItem('t2s_lock_until');localStorage.setItem('t2s_last_login',Date.now().toString());
-      // checkpoint stage1_core_request_port (2026-12-05) — was an unconditional 'paid', which
-      // silently erased checkMobile()'s correct 'free' flag for an approved free-tier member the
-      // moment PIN verification succeeded (currentMember carries the resolved tier/freeAccess
-      // from checkMobile() when that path set it; any other entry point, e.g. the cross-device
-      // resume path at line ~565, never carries this info and correctly falls back to 'paid',
-      // matching the exact prior behavior there).
-      localStorage.setItem('t2s_mode',(currentMember&&currentMember.freeAccess===true&&currentMember.tier&&currentMember.tier!=='paid')?'free':'paid');
+      // checkpoint tier_free_access_display_fix (2026-12-06) — UAT's real rule: a free_access
+      // approval must display/behave as paid even though the DB tier column stays 'free'. Only
+      // set 'free' when tier is known AND not paid AND free_access is not true; any other case
+      // (including the cross-device resume path at line ~565, which carries no tier/freeAccess
+      // info at all) falls back to 'paid'.
+      localStorage.setItem('t2s_mode',(currentMember&&currentMember.tier&&currentMember.tier!=='paid'&&currentMember.freeAccess!==true)?'free':'paid');
       if(d.sessionToken)localStorage.setItem('t2s_member_token',d.sessionToken);
       showLoading(false);window.location.href=MAIN_APP_URL;
     }else if(d.disabled){
@@ -659,10 +658,9 @@ async function processSetupPin(){
       if(!d.success){showLoading(false);document.getElementById('setup-err').textContent='Failed to save PIN. Please try again.';setupBuffer='';setupFirstPin='';setupStep=1;updateDots('','sd');return;}
       if(d.sessionToken)localStorage.setItem('t2s_member_token',d.sessionToken);
       localStorage.setItem('t2s_last_login',Date.now().toString());
-      // checkpoint stage1_core_request_port (2026-12-05) — same fix as verifyPin() above: don't
-      // blindly erase a correctly-set 'free' flag for an approved free-tier member setting up
-      // their PIN for the first time.
-      localStorage.setItem('t2s_mode',(currentMember&&currentMember.freeAccess===true&&currentMember.tier&&currentMember.tier!=='paid')?'free':'paid');
+      // checkpoint tier_free_access_display_fix (2026-12-06) — same corrected rule as verifyPin()
+      // above: free_access===true must display/behave as paid.
+      localStorage.setItem('t2s_mode',(currentMember&&currentMember.tier&&currentMember.tier!=='paid'&&currentMember.freeAccess!==true)?'free':'paid');
       showLoading(false);toast('✓ PIN set! Welcome to Trade2Spend.');setTimeout(()=>{window.location.href=MAIN_APP_URL;},800);
     }catch(e){showLoading(false);document.getElementById('setup-err').textContent='Failed to save PIN. Check connection.';setupBuffer='';setupFirstPin='';setupStep=1;updateDots('','sd');}
   }
