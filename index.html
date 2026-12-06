@@ -1809,11 +1809,11 @@
         const memberId = localStorage.getItem('t2s_member_id');
         if (window._cachedMember) {
             isAdmin    = window._cachedMember.is_admin === true;
-            memberTier = window._cachedMember.tier || 'free';
+            memberTier = (window._cachedMember.tier === 'paid' || window._cachedMember.free_access === true) ? 'paid' : 'free';
         } else if (memberId) {
             try {
-                const _mv = await sbFetch(`members?id=eq.${memberId}&select=tier,is_admin`, { method:'GET' });
-                if (_mv && _mv[0]) { isAdmin = _mv[0].is_admin === true; memberTier = _mv[0].tier || 'free'; }
+                const _mv = await sbFetch(`members?id=eq.${memberId}&select=tier,is_admin,free_access`, { method:'GET' });
+                if (_mv && _mv[0]) { isAdmin = _mv[0].is_admin === true; memberTier = (_mv[0].tier === 'paid' || _mv[0].free_access === true) ? 'paid' : 'free'; }
             } catch(e) {}
         }
         const canSeePremium = isAdmin || memberTier === 'paid';
@@ -1976,11 +1976,11 @@
             let isAdmin = false;
             let memberTier = 'free';
             if(memberId) {
-                const members = await sbFetch(`members?id=eq.${memberId}&select=tier,is_admin,status`, { method: 'GET' });
+                const members = await sbFetch(`members?id=eq.${memberId}&select=tier,is_admin,status,free_access`, { method: 'GET' });
                 if(members && members.length > 0) {
                     if(members[0].status === 'disabled') { window.location.href = 'login.html'; return; }
                     isAdmin = members[0].is_admin === true;
-                    memberTier = members[0].tier || 'free';
+                    memberTier = (members[0].tier === 'paid' || members[0].free_access === true) ? 'paid' : 'free';
                 }
             }
 
@@ -3257,7 +3257,7 @@
         if (member.is_admin === true) {
             _tierChip.textContent = 'ADMIN';
             _tierChip.style.cssText = 'display:inline-block;font-size:0.6rem;font-weight:700;padding:2px 7px;border-radius:10px;letter-spacing:0.05em;background:rgba(217,119,6,0.12);color:#d97706;border:1px solid rgba(217,119,6,0.3);';
-        } else if (member.tier === 'paid') {
+        } else if (member.tier === 'paid' || member.free_access === true) {
             _tierChip.textContent = 'PAID';
             _tierChip.style.cssText = 'display:inline-block;font-size:0.6rem;font-weight:700;padding:2px 7px;border-radius:10px;letter-spacing:0.05em;background:rgba(5,150,105,0.1);color:#059669;border:1px solid rgba(5,150,105,0.3);';
         } else {
@@ -3281,11 +3281,11 @@
         if (memberId) {
             try {
                 const cached = window._cachedMember;
-                const members = cached ? [cached] : await sbFetch(`members?id=eq.${memberId}&select=tier,is_admin,status`, {method:'GET'});
+                const members = cached ? [cached] : await sbFetch(`members?id=eq.${memberId}&select=tier,is_admin,status,free_access`, {method:'GET'});
                 if (members?.length) {
                     if (members[0].status === 'disabled') { window.location.href='login.html'; return; }
                     isAdmin = members[0].is_admin === true;
-                    memberTier = members[0].tier || 'free';
+                    memberTier = (members[0].tier === 'paid' || members[0].free_access === true) ? 'paid' : 'free';
                     if (!cached) window._cachedMember = members[0];
                 }
             } catch(e) {}
@@ -4341,10 +4341,10 @@
             let isAdmin    = false;
 
             if(memberId) {
-                const members = await sbFetch(`members?id=eq.${memberId}&select=tier,status,is_admin`, { method: 'GET' });
+                const members = await sbFetch(`members?id=eq.${memberId}&select=tier,status,is_admin,free_access`, { method: 'GET' });
                 if(members && members.length > 0) {
                     if(members[0].status === 'disabled') { window.location.href = 'login.html'; return; }
-                    memberTier = members[0].tier || localStorage.getItem('t2s_mode') || 'free';
+                    memberTier = (members[0].tier === 'paid' || members[0].free_access === true) ? 'paid' : (members[0].tier || localStorage.getItem('t2s_mode') || 'free');
                     isAdmin    = members[0].is_admin === true;
                 } else {
                     // Supabase returned no rows — fall back to login-time stored mode
@@ -4993,7 +4993,7 @@
         const _mktLoad = fetchMarketData();
         if(mode !== 'free' && memberId){
             try {
-                const members=await sbFetch(`members?id=eq.${memberId}&select=status,tier,is_admin`,{method:'GET'});
+                const members=await sbFetch(`members?id=eq.${memberId}&select=status,tier,is_admin,free_access`,{method:'GET'});
                 if(!members||!members.length||members[0].status==='disabled'){
                     window.location.href='login.html'; return;
                 }
@@ -5007,7 +5007,7 @@
             .then(function(bp) {
                 if (bp && bp.length) {
                     var _cm = window._cachedMember || {};
-                    renderLiveTicker(bp, _cm.tier || localStorage.getItem('t2s_mode') || 'free', _cm.is_admin === true);
+                    renderLiveTicker(bp, (_cm.tier === 'paid' || _cm.free_access === true) ? 'paid' : (localStorage.getItem('t2s_mode') || 'free'), _cm.is_admin === true);
                 }
             }).catch(function() {});
         // Active-member tracking: update last_active in Supabase on open + every 5 min (fire-and-forget, never blocks UI)
