@@ -62,6 +62,7 @@ html,body{background:var(--bg);color:var(--text);font-family:'Space Grotesk',san
 .card::before{content:'';position:absolute;top:0;left:0;right:0;height:1px;background:linear-gradient(90deg,transparent,rgba(255,255,255,0.06),transparent);}
 .card-title{font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:0.1em;color:var(--muted);margin-bottom:12px;display:flex;align-items:center;gap:6px;}
 .card-title-dot{width:4px;height:4px;border-radius:50%;background:var(--gold);}
+.tag-tip{flex-basis:100%;grid-column:1/-1;font-size:11px;line-height:1.45;color:var(--text);background:var(--bg3);border:1px solid var(--border2);border-radius:6px;padding:6px 8px;margin-top:6px;white-space:pre-line;} /* checkpoint phase1_live_bugs_fix (2026-12-06), ported from UAT */
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;}
 .grid3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:8px;}
 .field{display:flex;flex-direction:column;gap:4px;}
@@ -1489,43 +1490,53 @@ html,body{background:var(--bg);color:var(--text);font-family:'Space Grotesk',san
           Enable Requests
         </label>
       </div>
-      <div style="display:flex;gap:6px;margin-bottom:10px;">
-        <select id="fa-req-filter" onchange="loadAccessRequests(this.value)" style="flex:1;background:var(--bg3);border:0.5px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-size:12px;padding:7px 8px;outline:none;font-family:'Space Grotesk',sans-serif;">
-          <option value="pending">Pending</option>
-          <option value="approved">Approved</option>
-          <option value="rejected">Rejected</option>
-          <option value="blocked">Blocked</option>
-          <option value="all">All</option>
-        </select>
-        <button onclick="loadAccessRequests(document.getElementById('fa-req-filter').value)" style="padding:7px 12px;background:var(--bg4);border:0.5px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-size:11px;font-weight:600;font-family:'Space Grotesk',sans-serif;cursor:pointer;">↺</button>
+      <!-- checkpoint phase1_live_bugs_fix (2026-12-06) — pill buttons + info icon, ported from
+           UAT/admin_uat.html verbatim (same onclicks, same colors), replacing the dropdown. Tooltip
+           text excludes "Inactive" and "Re-applied after inactivity" — those require the
+           auto-expiry-after-inactivity feature, which isn't built in Production yet (Activity tab
+           still shows "Coming in a later stage"). "Removed (admin)" is kept: Production's own
+           loadAccessRequests() below already renders that exact state (isRemoved/block_reason
+           'removed'), so the tooltip line matches real, existing behavior. -->
+      <div data-tiphost style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap;align-items:center;">
+        <button onclick="loadAccessRequests('all')" style="font-size:11px;padding:4px 10px;border-radius:16px;border:1px solid var(--border2);background:var(--bg3);cursor:pointer;font-family:'Space Grotesk',sans-serif;">All</button>
+        <button onclick="loadAccessRequests('pending')" style="font-size:11px;padding:4px 10px;border-radius:16px;border:1px solid #d97706;background:#fef3c7;cursor:pointer;font-family:'Space Grotesk',sans-serif;">Pending</button>
+        <button onclick="loadAccessRequests('approved')" style="font-size:11px;padding:4px 10px;border-radius:16px;border:1px solid #059669;background:#f0fdf4;cursor:pointer;font-family:'Space Grotesk',sans-serif;">Approved</button>
+        <button onclick="loadAccessRequests('rejected')" style="font-size:11px;padding:4px 10px;border-radius:16px;border:1px solid var(--border2);background:var(--bg3);cursor:pointer;font-family:'Space Grotesk',sans-serif;">Rejected</button>
+        <button onclick="loadAccessRequests('blocked')" style="font-size:11px;padding:4px 10px;border-radius:16px;border:1px solid #dc2626;background:#fef2f2;cursor:pointer;font-family:'Space Grotesk',sans-serif;">Blocked</button>
+        <button id="blk-key-btn" onclick="_tipToggle(event,this)" data-tip="What the labels mean:&#10;Person — this person is blocked (cannot log in or apply).&#10;Device — this phone/computer is blocked (no new requests from it); the person is not.&#10;Person + Device — both are blocked.&#10;Old record — says blocked, but nothing is blocked now.&#10;Removed (admin) — you used Remove access; they can apply again." title="What the labels mean" style="font-size:13px;width:26px;height:26px;border-radius:50%;border:1px solid var(--border2);background:var(--bg3);color:var(--muted2);cursor:pointer;font-family:'Space Grotesk',sans-serif;line-height:1;">ⓘ</button>
       </div>
       <div id="fa-requests-list" style="font-size:13px;color:var(--muted);text-align:center;padding:16px 0;">Loading…</div>
     </div>
-  </div>
 
-  <!-- checkpoint phase1_requests_members (2026-12-06) — PIN Resets & Unlocks, ported from
-       UAT/admin_uat.html verbatim: collapsed by default, auto-expands via a MutationObserver
-       on #pru-badge when a request arrives, auto-collapses when empty. Replaces the retired
-       Telegram unlock flow and the bare "contact admin" forgot-PIN link. -->
-  <div class="card" style="margin-bottom:10px;">
-    <div class="card-title" style="display:flex;justify-content:space-between;align-items:center;">
-      <span><span class="card-title-dot"></span>🔓 PIN Resets &amp; Unlocks <span id="pru-badge" style="display:none;background:var(--gold);color:#fff;border-radius:10px;font-size:11px;font-weight:700;padding:2px 7px;margin-left:6px;"></span></span>
-      <div style="display:flex;align-items:center;gap:4px;">
-        <button onclick="loadPinUnlockRequests()" style="background:none;border:none;color:var(--muted2);font-size:16px;cursor:pointer;padding:2px 6px;border-radius:6px;" title="Refresh">↻</button>
-        <button id="pru-toggle-btn" onclick="togglePruSection()" style="background:var(--goldbg);border:0.5px solid var(--goldborder);color:var(--gold);font-size:20px;font-weight:700;cursor:pointer;padding:1px 8px;border-radius:8px;line-height:1.2;" title="Expand / Collapse">▸</button>
+    <!-- checkpoint phase1_live_bugs_fix (2026-12-06) — moved inside #fa-panel-requests, matching
+         UAT/admin_uat.html exactly: this card must be the last child of the Requests panel, not a
+         sibling after it. It was previously placed AFTER fa-panel-requests already closed, so it
+         had no tab-visibility wrapper at all and rendered unconditionally on every Manage sub-tab
+         (Requests/Members/Activity/Devices) — confirmed live by the owner's screenshots. -->
+    <div class="card" style="margin-bottom:10px;">
+      <div class="card-title" style="display:flex;justify-content:space-between;align-items:center;">
+        <span><span class="card-title-dot"></span>🔓 PIN Resets &amp; Unlocks <span id="pru-badge" style="display:none;background:var(--gold);color:#fff;border-radius:10px;font-size:11px;font-weight:700;padding:2px 7px;margin-left:6px;"></span></span>
+        <div style="display:flex;align-items:center;gap:4px;">
+          <button onclick="loadPinUnlockRequests()" style="background:none;border:none;color:var(--muted2);font-size:16px;cursor:pointer;padding:2px 6px;border-radius:6px;" title="Refresh">↻</button>
+          <button id="pru-toggle-btn" onclick="togglePruSection()" style="background:var(--goldbg);border:0.5px solid var(--goldborder);color:var(--gold);font-size:20px;font-weight:700;cursor:pointer;padding:1px 8px;border-radius:8px;line-height:1.2;" title="Expand / Collapse">▸</button>
+        </div>
       </div>
-    </div>
-    <div id="pru-body" style="display:none;">
-      <div style="font-size:11px;color:var(--muted2);margin-bottom:8px;">⚠️ Verify member identity on Telegram before acting on any request.</div>
-      <div id="pru-list" style="font-size:13px;"><div style="color:var(--muted2);font-size:12px;text-align:center;padding:12px;">Loading...</div></div>
+      <div id="pru-body" style="display:none;">
+        <div style="font-size:11px;color:var(--muted2);margin-bottom:8px;">⚠️ Verify member identity on Telegram before acting on any request.</div>
+        <div id="pru-list" style="font-size:13px;"><div style="color:var(--muted2);font-size:12px;text-align:center;padding:12px;">Loading...</div></div>
+      </div>
     </div>
   </div>
 
   <!-- MEMBERS -->
   <div id="fa-panel-members" style="display:none;">
-    <!-- Add Member -->
+    <!-- Add Member — checkpoint phase1_live_bugs_fix (2026-12-06): collapsible, ported from UAT -->
     <div class="card" style="margin-bottom:10px;">
-      <div class="card-title"><span class="card-title-dot"></span>Add New Member</div>
+      <div class="card-title" style="display:flex;justify-content:space-between;align-items:center;">
+        <span><span class="card-title-dot"></span>Add New Member</span>
+        <button id="add-member-toggle-btn" onclick="toggleAddMemberSection()" style="background:var(--goldbg);border:0.5px solid var(--goldborder);color:var(--gold);font-size:20px;font-weight:700;cursor:pointer;padding:1px 8px;border-radius:8px;line-height:1.2;" title="Expand / Collapse">▸</button>
+      </div>
+      <div id="add-member-body" style="display:none;">
       <div class="grid2" style="margin-bottom:8px;">
         <div class="field">
           <div class="field-label">Mobile (10 digits)</div>
@@ -1551,14 +1562,22 @@ html,body{background:var(--bg);color:var(--text);font-family:'Space Grotesk',san
       </div>
       <button onclick="addMember()" style="width:100%;padding:12px;background:var(--green);border:none;border-radius:var(--radius-sm);color:#fff;font-size:14px;font-weight:700;font-family:'Space Grotesk',sans-serif;cursor:pointer;">+ Add Member</button>
       <div id="mgmt-add-msg" style="font-size:12px;margin-top:8px;text-align:center;display:none;"></div>
+      </div>
     </div>
 
     <!-- Search + List -->
     <div class="card">
-      <div class="card-title"><span class="card-title-dot"></span>Member List</div>
-      <div style="display:flex;gap:8px;margin-bottom:10px;">
-        <input type="tel" id="mgmt-search" inputmode="numeric" maxlength="10" placeholder="Search by mobile..." style="flex:1;background:var(--bg3);border:0.5px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-size:14px;padding:9px 10px;outline:none;font-family:'Space Grotesk',sans-serif;" oninput="this.value=this.value.replace(/\D/g,'');filterMembers(this.value)">
+      <div class="card-title"><span class="card-title-dot"></span>Member List <span id="mgmt-total-count" style="font-size:10px;font-weight:500;color:var(--muted);margin-left:4px;"></span></div>
+      <div style="display:flex;gap:8px;margin-bottom:8px;">
+        <input type="text" id="mgmt-search" placeholder="Search by name or mobile..." style="flex:1;background:var(--bg3);border:0.5px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-size:14px;padding:9px 10px;outline:none;font-family:'Space Grotesk',sans-serif;" oninput="filterMembers(this.value)" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
         <button onclick="loadMembers()" style="padding:9px 14px;background:var(--bg4);border:0.5px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-size:12px;font-weight:600;font-family:'Space Grotesk',sans-serif;cursor:pointer;">↺ Refresh</button>
+      </div>
+      <div id="mgmt-acq-pills" style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:10px;">
+        <button id="acq-pill-all" onclick="setAcqFilter('all')" style="font-size:11px;font-weight:700;padding:4px 10px;border-radius:16px;border:0.5px solid var(--goldborder);background:var(--gold);color:#fff;cursor:pointer;font-family:'Space Grotesk',sans-serif;">All</button>
+        <button id="acq-pill-paid" onclick="setAcqFilter('paid')" style="font-size:11px;font-weight:700;padding:4px 10px;border-radius:16px;border:0.5px solid var(--border2);background:var(--bg3);color:var(--muted2);cursor:pointer;font-family:'Space Grotesk',sans-serif;">Paid</button>
+        <button id="acq-pill-approved" onclick="setAcqFilter('approved')" style="font-size:11px;font-weight:700;padding:4px 10px;border-radius:16px;border:0.5px solid var(--border2);background:var(--bg3);color:var(--muted2);cursor:pointer;font-family:'Space Grotesk',sans-serif;">Approved</button>
+        <button id="acq-pill-blocked" onclick="setAcqFilter('blocked')" style="font-size:11px;font-weight:700;padding:4px 10px;border-radius:16px;border:0.5px solid var(--border2);background:var(--bg3);color:var(--muted2);cursor:pointer;font-family:'Space Grotesk',sans-serif;">Blocked</button>
+        <button id="acq-pill-disabled" onclick="setAcqFilter('disabled')" style="font-size:11px;font-weight:700;padding:4px 10px;border-radius:16px;border:0.5px solid var(--border2);background:var(--bg3);color:var(--muted2);cursor:pointer;font-family:'Space Grotesk',sans-serif;">Disabled</button>
       </div>
       <div id="mgmt-list" style="font-size:13px;color:var(--muted);text-align:center;padding:20px 0;">Tap Refresh to load members</div>
     </div>
@@ -1576,6 +1595,7 @@ html,body{background:var(--bg);color:var(--text);font-family:'Space Grotesk',san
   <div id="fa-panel-devices" style="display:none;">
     <div class="card">
       <div class="card-title"><span class="card-title-dot"></span>Blocked Devices</div>
+      <div style="font-size:11px;color:var(--muted2);margin-bottom:8px;">Devices blocked from submitting access requests. Unblocking lets the owner apply again.</div>
       <div id="fa-devices-list" style="font-size:13px;color:var(--muted);text-align:center;padding:16px 0;">Loading…</div>
     </div>
   </div>
@@ -1701,6 +1721,7 @@ async function fetchMemberStats(){
 
 // ── MEMBER MANAGEMENT ────────────────────────────────────────────────────────
 let allMembers = [];
+let _mgmtAcqFilter = 'all'; // checkpoint phase1_live_bugs_fix (2026-12-06), ported from UAT
 
 async function sbGet(path){
   return sbProxy(path, 'GET');
@@ -1714,15 +1735,70 @@ async function loadMembers(){
   el.innerHTML = '<div style="text-align:center;padding:16px;color:var(--muted);">Loading...</div>';
   try {
     allMembers = await sbGet('members?select=id,mobile,name,tier,status,subscription_end,free_access,free_access_blocked,acquisition_source&order=created_at.desc&limit=200');
-    renderMemberList(allMembers);
+    updateMgmtCount();
+    filterMembers(document.getElementById('mgmt-search').value || '');
   } catch(e){
     el.innerHTML = `<div style="color:var(--red);text-align:center;padding:16px;">Failed to load: ${esc(e.message)}</div>`;
   }
 }
 
+// checkpoint phase1_live_bugs_fix (2026-12-06) — ported from UAT, replacing the mobile-only
+// filter. Paid = tier paid; Approved = non-paid with access granted; Blocked = non-paid,
+// blocked; Disabled = account disabled (a disabled member still shows under its tier filter).
+function _memberAccess(m) {
+  if (m.tier === 'paid') return 'paid';
+  if (m.free_access_blocked === true) return 'blocked';
+  if (m.free_access === true) return 'approved';
+  return 'none';
+}
+function _mgmtMatches(m) {
+  if (_mgmtAcqFilter === 'all') return true;
+  if (_mgmtAcqFilter === 'disabled') return m.status === 'disabled';
+  return _memberAccess(m) === _mgmtAcqFilter;
+}
+function _mgmtRerender() {
+  const s = document.getElementById('mgmt-search');
+  updateMgmtCount();
+  filterMembers(s ? s.value || '' : '');
+}
+function setAcqFilter(src) {
+  _mgmtAcqFilter = src;
+  ['all','paid','approved','blocked','disabled'].forEach(k => {
+    const btn = document.getElementById('acq-pill-' + k);
+    if (!btn) return;
+    const active = k === src;
+    btn.style.background = active ? 'var(--gold)' : 'var(--bg3)';
+    btn.style.color      = active ? '#fff' : 'var(--muted2)';
+    btn.style.border     = active ? '0.5px solid var(--goldborder)' : '0.5px solid var(--border2)';
+  });
+  updateMgmtCount();
+  filterMembers(document.getElementById('mgmt-search').value || '');
+}
+function updateMgmtCount() {
+  const countEl = document.getElementById('mgmt-total-count');
+  if (!countEl) return;
+  const n = allMembers.filter(_mgmtMatches).length;
+  countEl.textContent = `${n} members`;
+}
+function toggleAddMemberSection() {
+  const body = document.getElementById('add-member-body');
+  const btn  = document.getElementById('add-member-toggle-btn');
+  if (!body) return;
+  const open = body.style.display !== 'none';
+  body.style.display = open ? 'none' : 'block';
+  if (btn) btn.textContent = open ? '▸' : '▾';
+}
+
 function filterMembers(q){
-  if(!q){ renderMemberList(allMembers); return; }
-  renderMemberList(allMembers.filter(m => m.mobile && m.mobile.includes(q)));
+  const txt = (q || '').toLowerCase().trim();
+  let filtered = allMembers.filter(_mgmtMatches);
+  if (txt) {
+    filtered = filtered.filter(m =>
+      (m.mobile && m.mobile.includes(txt)) ||
+      (m.name && m.name.toLowerCase().includes(txt))
+    );
+  }
+  renderMemberList(filtered);
 }
 
 function memberExpiryStatus(subscription_end, memberStatus) {
@@ -1753,31 +1829,41 @@ function renderMemberList(members){
     const safeId  = esc(m.id);
     const st      = memberExpiryStatus(m.subscription_end, m.status);
     const isEnabled = m.status === 'enabled';
-    const tierBadge = m.tier === 'paid'
+    // checkpoint phase1_live_bugs_fix (2026-12-06) — 4-state badge via _memberAccess, ported
+    // from UAT (replacing the old PAID/FREE-only badge, which showed an approved-free member
+    // and a blocked-free member identically). The BLOCKED state omits UAT's per-badge tooltip
+    // (_BLK_TAGS/_tipToggle hover) — that's a separate, deferred, lower-priority item; this is
+    // a plain static badge like the other 3 states.
+    const _acc = _memberAccess(m);
+    const tierBadge = _acc === 'paid'
       ? `<span style="background:var(--goldbg);color:var(--gold);border:0.5px solid var(--goldborder);border-radius:20px;font-size:10px;font-weight:700;padding:2px 8px;">PAID</span>`
+      : _acc === 'approved'
+      ? `<span style="background:var(--greenbg);color:var(--green);border:0.5px solid var(--greenborder);border-radius:20px;font-size:10px;font-weight:700;padding:2px 8px;">APPROVED</span>`
+      : _acc === 'blocked'
+      ? `<span style="background:var(--redbg);color:var(--red);border:0.5px solid var(--redborder);border-radius:20px;font-size:10px;font-weight:700;padding:2px 8px;">BLOCKED</span>`
       : `<span style="background:var(--bg3);color:var(--muted);border:0.5px solid var(--border2);border-radius:20px;font-size:10px;font-weight:700;padding:2px 8px;">FREE</span>`;
     // checkpoint phase1_requests_members (2026-12-06) — acquisition-source badge, ported from
     // UAT's acqStyles/acqE. Set once (addMember/toggleTier), never overwritten after.
     const acqStyles = { direct_paid: ['Direct Paid','var(--gold)','var(--goldbg)','var(--goldborder)'], free_to_paid: ['Free → Paid','var(--blue)','var(--bluebg)','var(--blueborder)'], free: ['Free','var(--muted)','var(--bg3)','var(--border2)'] };
     const acqE = acqStyles[m.acquisition_source];
-    const acqBadge = acqE ? `<span style="font-size:9px;font-weight:700;color:${acqE[1]};background:${acqE[2]};border:0.5px solid ${acqE[3]};border-radius:10px;padding:1px 6px;margin-left:4px;">${acqE[0]}</span>` : '';
+    const acqBadge = acqE ? `<span style="font-size:9px;font-weight:700;color:${acqE[1]};background:${acqE[2]};border:0.5px solid ${acqE[3]};border-radius:10px;padding:2px 8px;">${acqE[0]}</span>` : '';
     const expLine = m.subscription_end
       ? `<div style="font-size:10px;color:${st.color};margin-top:2px;">Exp: ${esc(m.subscription_end)} · <b>${st.label}</b></div>`
       : `<div style="font-size:10px;color:var(--muted);margin-top:2px;">No expiry set</div>`;
-    const tierBtn = m.tier === 'paid'
-      ? `<button onclick="toggleTier('${safeId}','free')" style="${qb}">→ Free</button>`
-      : `<button onclick="toggleTier('${safeId}','paid')" style="${qb};background:var(--goldbg);color:var(--gold);border-color:var(--goldborder);">→ Paid</button>`;
     const statusBtn = isEnabled
       ? `<button onclick="setMemberDetailStatus('${safeId}','disabled',true)" style="${qb};background:var(--redbg);color:var(--red);border-color:var(--redborder);">✕ Disable</button>`
       : `<button onclick="setMemberDetailStatus('${safeId}','enabled',true)" style="${qb};background:var(--greenbg);color:var(--green);border-color:var(--greenborder);">✓ Enable</button>`;
-    // checkpoint stage1_core_request_port (2026-12-05) — free-access block/unblock, ported
-    // from UAT's memberBlock/memberUnblock. ID only in onclick (safe); mobile shown as plain
-    // text elsewhere in the row already, never interpolated into an onclick string.
-    const freeAccessBtn = m.tier !== 'paid' && m.free_access_blocked === true
+    // checkpoint phase1_live_bugs_fix (2026-12-06) — single accessBtn slot replacing the old
+    // always-visible tierBtn+freeAccessBtn combo, ported from UAT exactly: Block/Unblock shown
+    // only for approved/blocked, mutually exclusive with the acquisition badge (never both).
+    // Tier switching (→Free/→Paid) is no longer in the list row — only in the member detail
+    // sheet (openMemberDetail), matching UAT; toggleTier() itself is unchanged and still
+    // callable from there.
+    const accessBtn = _acc === 'approved'
+      ? `<button onclick="memberBlock('${safeId}')" style="${qb};background:var(--redbg);color:var(--red);border-color:var(--redborder);">🚫 Block</button>`
+      : _acc === 'blocked'
       ? `<button onclick="memberUnblock('${safeId}')" style="${qb};background:var(--greenbg);color:var(--green);border-color:var(--greenborder);">✓ Unblock</button>`
-      : (m.tier !== 'paid' && m.free_access === true
-        ? `<button onclick="memberBlock('${safeId}')" style="${qb};background:var(--redbg);color:var(--red);border-color:var(--redborder);">🚫 Block</button>`
-        : '');
+      : '';
     return `
       <div style="padding:10px 0;border-bottom:0.5px solid var(--border);">
         <div style="display:flex;align-items:flex-start;gap:8px;margin-bottom:8px;cursor:pointer;" onclick="openMemberDetail('${safeId}')">
@@ -1786,14 +1872,13 @@ function renderMemberList(members){
             <div style="font-size:11px;color:var(--muted);font-family:'JetBrains Mono',monospace;">${esc(m.mobile)||''}</div>
             ${expLine}
           </div>
-          <div style="flex-shrink:0;margin-top:2px;">${tierBadge}${acqBadge}</div>
+          <div style="flex-shrink:0;margin-top:2px;">${tierBadge}</div>
         </div>
-        <div style="display:flex;gap:5px;flex-wrap:wrap;">
+        <div style="display:flex;gap:5px;flex-wrap:wrap;align-items:center;">
           <button onclick="extendSubscription('${safeId}',7,true)" style="${qb}">+7d</button>
           <button onclick="extendSubscription('${safeId}',30,true)" style="${qb}">+1M</button>
-          ${tierBtn}
           ${statusBtn}
-          ${freeAccessBtn}
+          ${accessBtn || acqBadge}
         </div>
       </div>`;
   }).join('');
@@ -1810,6 +1895,30 @@ function renderMemberList(members){
 // this device" warning, and the inactivity re-apply tag — all later-stage or UAT-polish
 // items, not part of this port.
 let _faReqGen = 0, _faReqFilter = 'pending';
+// checkpoint phase1_live_bugs_fix (2026-12-06) — ported from UAT's independent badge-refresh
+// pattern in actionRequestDirect/blockDeviceDirect. loadAccessRequests() only updates
+// #mg-req-badge when statusFilter==='pending' (it only has the pending count on hand then);
+// without this, acting on a request while viewing any other pill (Approved/Rejected/Blocked/
+// All) left the red pending-count badge stale until the admin switched back to Pending.
+async function _mgRefreshReqBadge() {
+  const pending = await sbGet('access_requests?status=eq.pending&select=id').catch(() => []);
+  const badge = document.getElementById('mg-req-badge');
+  if (badge) { badge.textContent = pending.length; badge.style.display = pending.length > 0 ? 'inline' : 'none'; }
+}
+// checkpoint phase1_live_bugs_fix (2026-12-06) — ported from UAT/admin_uat.html verbatim:
+// shows/hides the "what the labels mean" tooltip bubble under the info icon, toggled on click.
+function _tipToggle(ev, el) {
+  if (ev) ev.stopPropagation();
+  const host = el.closest('[data-tiphost]');
+  if (!host) return;
+  const open = host.querySelector(':scope > .tag-tip');
+  if (open) { const same = open._from === el; open.remove(); if (same) return; }
+  const t = document.createElement('div');
+  t.className = 'tag-tip';
+  t.textContent = el.getAttribute('data-tip') || '';
+  t._from = el;
+  host.appendChild(t);
+}
 
 function showFaSubTab(tab) {
   ['requests', 'members', 'activity', 'devices'].forEach(t => {
@@ -1830,6 +1939,15 @@ async function sbDelete(path) {
 async function _mgLatestRequest(memberId) {
   const r = await sbGet(`access_requests?member_id=eq.${memberId}&order=created_at.desc&limit=1&select=id,status`);
   return (Array.isArray(r) && r[0]) ? r[0] : null;
+}
+
+// checkpoint phase1_live_bugs_fix (2026-12-06) — ported from UAT's _mgAfterAccessChange:
+// blocking/unblocking a member from the Members tab also changes their access_requests row
+// (see memberBlock/memberUnblock below), so the Requests list needs refreshing too if it's
+// the panel currently on screen — otherwise it can show stale state until re-entered.
+function _mgAfterAccessChange() {
+  const p = document.getElementById('fa-panel-requests');
+  if (p && p.style.display !== 'none') loadAccessRequests(_faReqFilter);
 }
 
 // sweep_logout (ported from UAT, 2026-11-16 there) — blocking a member also logs them out on
@@ -2103,6 +2221,7 @@ async function actionRequestDirect(requestId, memberId, action) {
       showToast('🚫 Number blocked — member cannot request again' + (_devErr ? ' (devices not logged out: ' + _devErr + ')' : ''));
     }
     loadAccessRequests(_faReqFilter);
+    _mgRefreshReqBadge();
   } catch (e) { showToast('❌ ' + e.message); }
 }
 
@@ -2115,6 +2234,7 @@ async function blockDeviceDirect(deviceId) {
     ]);
     showToast('📵 Device blocked — all pending requests from it are blocked');
     loadAccessRequests(_faReqFilter);
+    _mgRefreshReqBadge();
   } catch (e) { showToast('❌ ' + e.message); }
 }
 
@@ -2130,13 +2250,37 @@ async function loadBlockedDevices() {
     // produced: {"code":"42703",...,"message":"column device_blocks.blocked_at does not exist"}.
     const blocks = await sbGet('device_blocks?scope=eq.requests&select=*&order=created_at.desc');
     if (!blocks.length) { list.innerHTML = '<div style="color:var(--muted);font-size:12px;text-align:center;padding:12px;">No blocked devices.</div>'; return; }
+    // checkpoint phase1_live_bugs_fix (2026-12-06) — mobile-number lookup, ported from UAT's
+    // _numsByDev: shows whose number is tied to a blocked device, so an admin unblocking it
+    // knows whom they're unblocking. Any lookup failure just shows the list without numbers.
+    const _numsByDev = {};
+    const _ids = blocks.map(b => b.device_id).filter(d => /^[A-Za-z0-9_-]{1,100}$/.test(d));
+    if (_ids.length) {
+      try {
+        const _in = _ids.map(encodeURIComponent).join(',');
+        const [_reqs, _sess] = await Promise.all([
+          sbGet(`access_requests?device_id=in.(${_in})&select=device_id,member_id`).catch(() => []),
+          sbGet(`sessions?device_id=in.(${_in})&select=device_id,member_id`).catch(() => [])
+        ]);
+        const _pairs = [...(_reqs || []), ...(_sess || [])].filter(r => r && r.member_id);
+        const _mids = [...new Set(_pairs.map(r => r.member_id))];
+        const _mems = _mids.length ? await sbGet(`members?id=in.(${_mids.join(',')})&select=id,mobile`).catch(() => []) : [];
+        const _mob = Object.fromEntries((_mems || []).map(m => [m.id, m.mobile]));
+        _pairs.forEach(r => { if (_mob[r.member_id]) (_numsByDev[r.device_id] = _numsByDev[r.device_id] || new Set()).add(_mob[r.member_id]); });
+      } catch (_) {}
+    }
     list.innerHTML = blocks.map(b => {
-      const when = b.blocked_at ? new Date(b.blocked_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
+      // checkpoint phase1_live_bugs_fix (2026-12-06) — same root cause as the order= fix above:
+      // this display line still read the nonexistent blocked_at column, so the "when" text was
+      // silently always "—". Real column is created_at.
+      const when = b.created_at ? new Date(b.created_at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
       const isExpired = b.blocked_until && new Date(b.blocked_until) <= new Date();
       const statusLabel = !b.blocked_until ? 'Permanent' : isExpired ? 'Temporary — expired' : `Temporary — until ${new Date(b.blocked_until).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
       const safeDevId = esc(b.device_id);
+      const nums = _numsByDev[b.device_id] ? [..._numsByDev[b.device_id]].map(esc).join(', ') : 'No number found for this device';
       return `<div style="border:1px solid var(--redborder);border-radius:8px;padding:10px;margin-bottom:8px;background:var(--redbg);">
         <div style="font-size:11px;font-weight:700;color:var(--red);word-break:break-all;margin-bottom:2px;">${safeDevId}</div>
+        <div style="font-size:12px;font-weight:700;color:var(--text);margin-bottom:2px;">📱 ${nums}</div>
         <div style="font-size:11px;color:var(--muted);margin-bottom:2px;">${esc(b.reason || '—')} · ${when}</div>
         <div style="font-size:11px;font-weight:700;color:${b.blocked_until ? 'var(--gold)' : 'var(--red)'};margin-bottom:6px;">${statusLabel}</div>
         <button onclick="unblockDevice('${safeDevId}')" style="font-size:11px;font-weight:700;padding:5px 12px;border:none;border-radius:8px;background:var(--green);color:#fff;cursor:pointer;font-family:'Space Grotesk',sans-serif;">🔓 Unblock</button>
@@ -2166,6 +2310,7 @@ async function memberBlock(memberId) {
     showToast('🚫 Member blocked' + (_devErr ? ' (devices not logged out: ' + _devErr + ')' : ''));
   } catch (e) { showToast('🚫 Member blocked (request list not updated: ' + e.message + ')'); }
   loadMembers();
+  _mgAfterAccessChange();
 }
 
 async function memberUnblock(memberId) {
@@ -2179,6 +2324,7 @@ async function memberUnblock(memberId) {
     showToast('✅ Member unblocked — access restored');
   } catch (e) { showToast('✅ Member unblocked (request list not updated: ' + e.message + ')'); }
   loadMembers();
+  _mgAfterAccessChange();
 }
 
 // ── MEMBER DETAIL SHEET ──────────────────────────────────────────────────────
@@ -2292,7 +2438,7 @@ async function extendSubscription(memberId, extraDays, skipSheet = false){
     await sbPatch(`members?id=eq.${memberId}`, { subscription_end: newEnd, status: 'enabled' });
     m.subscription_end = newEnd;
     m.status = 'enabled';
-    renderMemberList(allMembers);
+    _mgmtRerender();
     if (!skipSheet) openMemberDetail(memberId);
     else showToast(`✓ Extended +${extraDays}d → ${newEnd}`);
   } catch(e){ alert('Failed to extend: ' + e.message); }
@@ -2309,7 +2455,7 @@ async function setMemberDetailStatus(memberId, status, skipSheet = false){
     await sbPatch(`members?id=eq.${memberId}`, { status });
     const m = allMembers.find(x => x.id === memberId);
     if (m) m.status = status;
-    renderMemberList(allMembers);
+    _mgmtRerender();
     if (!skipSheet) openMemberDetail(memberId);
     else showToast(status === 'enabled' ? '✓ Member enabled' : '✓ Member disabled');
   } catch(e){ alert('Failed: ' + e.message); }
@@ -2488,9 +2634,14 @@ async function toggleTier(id, newTier){
     if (newTier === 'paid' && m0 && (m0.acquisition_source === 'free' || !m0.acquisition_source)) {
       patch.acquisition_source = 'free_to_paid';
     }
+    // checkpoint phase1_live_bugs_fix (2026-12-06) — G3, ported from UAT: upgrading to paid
+    // auto-clears any earlier free-tier access block. Paid access is independent of the
+    // free-access approval queue that block applied to; without this, a blocked free member
+    // upgraded straight to paid was left stuck with free_access_blocked=true on their row.
+    if (newTier === 'paid') patch.free_access_blocked = false;
     await sbPatch(`members?id=eq.${id}`, patch);
     const m = allMembers.find(m=>m.id===id);
-    if(m){ m.tier=newTier; if(patch.acquisition_source) m.acquisition_source=patch.acquisition_source; renderMemberList(allMembers); }
+    if(m){ m.tier=newTier; if(patch.acquisition_source) m.acquisition_source=patch.acquisition_source; if(patch.free_access_blocked === false) m.free_access_blocked = false; _mgmtRerender(); }
     showToast(`✓ Switched to ${newTier}`);
     openMemberDetail(id);
   } catch(e){ alert('Failed: '+e.message); }
@@ -2503,7 +2654,7 @@ async function setExpiryDate(memberId){
     await sbPatch(`members?id=eq.${memberId}`, { subscription_end: val, status: 'enabled' });
     const m = allMembers.find(x => x.id === memberId);
     if(m){ m.subscription_end = val; m.status = 'enabled'; }
-    renderMemberList(allMembers);
+    _mgmtRerender();
     openMemberDetail(memberId);
   } catch(e){ alert('Failed to set date: ' + e.message); }
 }
@@ -2512,7 +2663,7 @@ async function toggleStatus(id, newStatus){
   try {
     await sbPatch(`members?id=eq.${id}`, {status: newStatus});
     const m = allMembers.find(m=>m.id===id);
-    if(m){ m.status=newStatus; renderMemberList(allMembers); }
+    if(m){ m.status=newStatus; _mgmtRerender(); }
   } catch(e){ alert('Failed: '+e.message); }
 }
 
