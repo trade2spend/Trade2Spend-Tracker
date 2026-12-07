@@ -919,20 +919,61 @@ const _prodMemberSessionTokens = new Map(); // token -> { memberId, deviceId, ti
 const _prodMemberDeviceTokens  = new Map(); // deviceId -> token (reverse index, mirrors admin/UAT-member pattern)
 const PROD_MEMBER_TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // matches the UAT member token's TTL choice
 
-function _issueProdMemberToken(memberId, deviceId, tier, isAdmin, freeAccess) {
+// checkpoint prod_pass_sessions_column (2026-12-07) — restart-durability fix. The pass itself
+// is still generated and used exactly as before; this only adds a one-way hash of it (never
+// the raw pass) alongside its own expiry onto the SAME sessions row /verify-pin and /setup-pin
+// already write, so _validateProdMemberToken's fallback below can recognize a still-valid pass
+// after a restart wipes this in-memory map. Plain sha256 is appropriate here — the input is a
+// uniformly random 24-byte value, not a low-entropy secret, so there is nothing for an
+// attacker to guess from the hash alone (Codex-reviewed, checkpoint prod_pass_sessions_column).
+function _sha256Hex(s) { return crypto.createHash('sha256').update(s).digest('hex'); }
+
+// token/expiresAtMs are optional — when the caller (a fresh /verify-pin or /setup-pin) has
+// already generated the pass itself (to write its hash into the SAME sessions call), pass both
+// through here so the in-memory entry matches the durable row exactly, byte for byte. When
+// omitted, behaves exactly as before (generates its own, 24h from now).
+function _issueProdMemberToken(memberId, deviceId, tier, isAdmin, freeAccess, token, expiresAtMs) {
   const old = _prodMemberDeviceTokens.get(deviceId);
   if (old) _prodMemberSessionTokens.delete(old);
-  const token = crypto.randomBytes(24).toString('hex');
-  _prodMemberSessionTokens.set(token, { memberId, deviceId, tier, isAdmin: !!isAdmin, freeAccess: !!freeAccess, expiresAt: Date.now() + PROD_MEMBER_TOKEN_TTL_MS });
+  token = token || crypto.randomBytes(24).toString('hex');
+  const expiresAt = expiresAtMs || (Date.now() + PROD_MEMBER_TOKEN_TTL_MS);
+  _prodMemberSessionTokens.set(token, { memberId, deviceId, tier, isAdmin: !!isAdmin, freeAccess: !!freeAccess, expiresAt });
   _prodMemberDeviceTokens.set(deviceId, token);
   return token;
 }
-function _validateProdMemberToken(token) {
+// checkpoint prod_pass_sessions_column (2026-12-07) — now async: on an in-memory miss (e.g.
+// right after a restart), falls back to the durable copy on the caller's own sessions row
+// instead of failing outright. Keyed on the hash of the pass the caller actually presented —
+// never on a client-claimed member_id/device_id — so this is exactly as hard to forge as the
+// original pass itself. Honors the SAME is_active flag tonight's Gap 1 hooks already set on
+// block/logout/reset-pin — there is no second place that could disagree with it, so a revoked
+// device can never be restored this way, restart or not (Codex-reviewed, 2 rounds, clean).
+async function _validateProdMemberToken(token) {
   if (!token) return null;
   const entry = _prodMemberSessionTokens.get(token);
-  if (!entry) return null;
-  if (Date.now() > entry.expiresAt) { _prodMemberSessionTokens.delete(token); _prodMemberDeviceTokens.delete(entry.deviceId); return null; }
-  return entry;
+  if (entry) {
+    if (Date.now() > entry.expiresAt) { _prodMemberSessionTokens.delete(token); _prodMemberDeviceTokens.delete(entry.deviceId); return null; }
+    return entry;
+  }
+  try {
+    const hash = _sha256Hex(token);
+    const nowIso = new Date().toISOString();
+    const rows = await sbFetch(`sessions?session_token_hash=eq.${hash}&is_active=eq.true&session_token_expires_at=gt.${encodeURIComponent(nowIso)}&select=member_id,device_id,session_token_expires_at`);
+    if (!rows || !rows.length) return null;
+    const row = rows[0];
+    const expiresAtMs = Date.parse(row.session_token_expires_at);
+    if (!Number.isFinite(expiresAtMs)) return null;
+    // Fresh tier/is_admin/free_access — never trust anything cached across a restart boundary;
+    // same fields _issueProdMemberToken always takes from a real /verify-pin or /setup-pin.
+    const members = await sbFetch(`members?id=eq.${row.member_id}&select=tier,is_admin,free_access`);
+    const m = members && members[0];
+    if (!m) return null;
+    _issueProdMemberToken(row.member_id, row.device_id, m.tier, m.is_admin, m.free_access, token, expiresAtMs);
+    return _prodMemberSessionTokens.get(token);
+  } catch (e) {
+    console.error('[prod-pass] restart-recovery lookup failed (non-fatal):', e.message);
+    return null;
+  }
 }
 // checkpoint gap1_production_port (2026-12-06) — Production equivalent of UAT's
 // _revokeMemberDeviceToken (server.js:286). Called only after Supabase confirms the matching
@@ -1041,9 +1082,25 @@ async function _prodRedactPostsForFreeViewer(rows) {
 // TRADE2SPEND_WP3_SECURITY_REPORT.md). Replaces the value with a plain boolean so existing
 // client code that only checks truthiness (login.html's checkMobile(), deciding setup-vs-pin
 // screen) keeps working unchanged — only the actual hash string is removed from the wire.
+// checkpoint prod_pass_sessions_column (2026-12-07) — also strips session_token_hash/
+// session_token_expires_at from every sessions GET response through this same door, same
+// reasoning as pin_hash: no admin screen has any legitimate need to see even a yes/no for
+// these, so they're deleted outright rather than boolean-masked, unconditionally regardless
+// of what the request's own select= asked for (Codex-reviewed, checkpoint
+// prod_pass_sessions_column round 1 NON-BLOCKING, closed round 2).
 function _stripSessionsPinHash(table, rows) {
   if (table !== 'sessions' || !Array.isArray(rows)) return rows;
-  return rows.map(r => (r && Object.prototype.hasOwnProperty.call(r, 'pin_hash')) ? Object.assign({}, r, { pin_hash: !!r.pin_hash }) : r);
+  return rows.map(r => {
+    if (!r) return r;
+    let out = r;
+    if (Object.prototype.hasOwnProperty.call(out, 'pin_hash')) out = Object.assign({}, out, { pin_hash: !!out.pin_hash });
+    if (Object.prototype.hasOwnProperty.call(out, 'session_token_hash') || Object.prototype.hasOwnProperty.call(out, 'session_token_expires_at')) {
+      out = Object.assign({}, out);
+      delete out.session_token_hash;
+      delete out.session_token_expires_at;
+    }
+    return out;
+  });
 }
 
 // Extends the existing is_admin/mobile/pin_hash blocklist (_sbProxyBlocksSensitiveFields above,
@@ -1213,13 +1270,21 @@ function _makeActivity(env) {
     const c = passCache.get(h);
     if (c && Date.now() - c.at < 60000) return c.who;
     let who = null;
-    const mem = env.memoryPass(token);
+    // checkpoint prod_pass_sessions_column (2026-12-07, Codex post-review round 2, real
+    // regression caught before anything deployed) — env.memoryPass is _validateProdMemberToken
+    // for Production, which this same checkpoint made async (it now has its own restart-
+    // recovery fallback, see that function). Calling an async function without awaiting it
+    // returns a Promise object, which is always truthy — `if (mem)` would have always been
+    // true, with mem.memberId/mem.deviceId always undefined, breaking activity-pass
+    // resolution for every Production member. `await` here is safe for UAT's still-synchronous
+    // _validateMemberToken too (awaiting a plain, non-Promise value is a no-op pass-through).
+    const mem = await env.memoryPass(token);
     if (mem) who = { memberId: mem.memberId, deviceId: mem.deviceId };
     // env.authTokenTable: DB fallback for when the in-memory token map misses (e.g. after a
-    // server restart). UAT has this table; Production does not (Priority A's own member
-    // tokens are already in-memory-only by design, with no restart persistence — matching
-    // that existing, already-accepted limitation here rather than depending on a table that
-    // doesn't exist). Skipped entirely when env.authTokenTable is falsy — same outcome as
+    // server restart). UAT has this table; Production does not — but Production's own
+    // memoryPass (_validateProdMemberToken) now has its own restart-recovery built in (same
+    // checkpoint as above), so it no longer needs this separate table to survive a restart.
+    // Skipped entirely when env.authTokenTable is falsy — same outcome as
     // "not found", not an error.
     else if (env.authTokenTable) {
       const nowIso = new Date().toISOString();
@@ -8210,13 +8275,21 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
           // FINDING above, fullscope_2device round 1 BLOCKER, and round 2's further-refined
           // finding) for real, rather than relying on the recheck alone. Logic inside is
           // unchanged; only the res.end()+return calls become a return value used below.
+          // checkpoint prod_pass_sessions_column (2026-12-07) — the pass is generated here,
+          // before the write, so its hash can be saved on the SAME sessions row this call
+          // already writes (not a second write). _issueProdMemberToken below is given this
+          // exact token + expiry so the in-memory entry matches the durable row byte for byte.
+          const _passToken = crypto.randomBytes(24).toString('hex');
+          const _passExpiresAtMs = Date.now() + PROD_MEMBER_TOKEN_TTL_MS;
+          const _passHash = _sha256Hex(_passToken);
+          const _passExpiresAtIso = new Date(_passExpiresAtMs).toISOString();
           const _setupLimit = await withProdMemberDeviceLock(memberId, async () => {
             const newHash = bcrypt.hashSync(pin, 10);
             let written;
             if (existingRow) {
-              written = await sbFetch(`sessions?id=eq.${existingRow.id}`, { method: 'PATCH', body: JSON.stringify({ pin_hash: newHash, is_active: true, last_active: nowIso, failed_attempts_today: 0, locked_until: null }) });
+              written = await sbFetch(`sessions?id=eq.${existingRow.id}`, { method: 'PATCH', body: JSON.stringify({ pin_hash: newHash, is_active: true, last_active: nowIso, failed_attempts_today: 0, locked_until: null, session_token_hash: _passHash, session_token_expires_at: _passExpiresAtIso }) });
             } else {
-              written = await sbFetch('sessions', { method: 'POST', body: JSON.stringify({ member_id: memberId, device_id: deviceId, device_type: deviceType, device_name: 'Unknown', pin_hash: newHash, is_active: true, last_active: nowIso }) });
+              written = await sbFetch('sessions', { method: 'POST', body: JSON.stringify({ member_id: memberId, device_id: deviceId, device_type: deviceType, device_name: 'Unknown', pin_hash: newHash, is_active: true, last_active: nowIso, session_token_hash: _passHash, session_token_expires_at: _passExpiresAtIso }) });
             }
             // FIX 2026-11-29 (review item 5's write-failure case): verify the write actually
             // produced a row before issuing a token — a Supabase/network failure here must never
@@ -8238,7 +8311,7 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
             res.end(JSON.stringify({ success: false, ..._err })); return;
           }
 
-          const _setupToken = _issueProdMemberToken(memberId, deviceId, member.tier, member.is_admin, member.free_access);
+          const _setupToken = _issueProdMemberToken(memberId, deviceId, member.tier, member.is_admin, member.free_access, _passToken, _passExpiresAtMs);
           _prodActivity.savePass(_setupToken, memberId, deviceId, PROD_MEMBER_TOKEN_TTL_MS).catch(e => console.error('[prod-activity] savePass', e.message));
           res.end(JSON.stringify({ success: true, sessionToken: _setupToken })); return;
         }
@@ -8280,6 +8353,13 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
 
         if (isMatch) {
           const freshHash = _pinIsLegacySha256(authRow.pin_hash) ? bcrypt.hashSync(pin, 10) : authRow.pin_hash;
+          // checkpoint prod_pass_sessions_column (2026-12-07) — same pre-generate-then-write-
+          // once pattern as /setup-pin above: the pass is created here so its hash can ride
+          // along in the SAME sessions write this route already makes below.
+          const _passToken = crypto.randomBytes(24).toString('hex');
+          const _passExpiresAtMs = Date.now() + PROD_MEMBER_TOKEN_TTL_MS;
+          const _passHash = _sha256Hex(_passToken);
+          const _passExpiresAtIso = new Date(_passExpiresAtMs).toISOString();
           if (isCrossDevice) {
             // 2-device limit (ported from UAT's checkpoint session_24h) — this exact device has
             // no usable active row yet, so registering it is a NEW device for this member. An
@@ -8292,7 +8372,7 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
             const _verifyLimit = await withProdMemberDeviceLock(memberId, async () => {
               const allActive = await _prodFreshActiveSessions(memberId);
               if (allActive && allActive.length >= 2) return { ok: false };
-              await sbFetch('sessions', { method: 'POST', body: JSON.stringify({ member_id: memberId, device_id: deviceId, device_type: deviceType, device_name: 'Unknown', pin_hash: freshHash, is_active: true, last_active: nowIso }) });
+              await sbFetch('sessions', { method: 'POST', body: JSON.stringify({ member_id: memberId, device_id: deviceId, device_type: deviceType, device_name: 'Unknown', pin_hash: freshHash, is_active: true, last_active: nowIso, session_token_hash: _passHash, session_token_expires_at: _passExpiresAtIso }) });
               // Defensive recheck — same race guard as /setup-pin above.
               const recheck = await _prodFreshActiveSessions(memberId);
               if (recheck && recheck.length > 2) {
@@ -8303,9 +8383,9 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
             });
             if (!_verifyLimit.ok) { res.end(JSON.stringify({ success: false, limitReached: true })); return; }
           } else {
-            await sbFetch(`sessions?id=eq.${own.id}`, { method: 'PATCH', body: JSON.stringify({ pin_hash: freshHash, is_active: true, last_active: nowIso, failed_attempts_today: 0, locked_until: null }) });
+            await sbFetch(`sessions?id=eq.${own.id}`, { method: 'PATCH', body: JSON.stringify({ pin_hash: freshHash, is_active: true, last_active: nowIso, failed_attempts_today: 0, locked_until: null, session_token_hash: _passHash, session_token_expires_at: _passExpiresAtIso }) });
           }
-          const _verifyToken = _issueProdMemberToken(memberId, deviceId, member.tier, member.is_admin, member.free_access);
+          const _verifyToken = _issueProdMemberToken(memberId, deviceId, member.tier, member.is_admin, member.free_access, _passToken, _passExpiresAtMs);
           _prodActivity.savePass(_verifyToken, memberId, deviceId, PROD_MEMBER_TOKEN_TTL_MS).catch(e => console.error('[prod-activity] savePass', e.message));
           res.end(JSON.stringify({ success: true, sessionToken: _verifyToken })); return;
         }
@@ -8387,7 +8467,7 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
         }
 
         if (table === 'sessions' && m === 'PATCH') {
-          const entry = _validateProdMemberToken(token);
+          const entry = await _validateProdMemberToken(token);
           if (!entry) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Unauthorized' })); return; }
           const expectedPath = `sessions?member_id=eq.${entry.memberId}&device_id=eq.${entry.deviceId}&is_active=eq.true`;
           let bodyOk = false;
@@ -8406,7 +8486,7 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
         // read_receipts above and below.) No wildcard select, no extra query parameter, no field
         // outside the allowlist, no id other than the caller's own — any of those is Forbidden.
         if (table === 'members') {
-          const entry = _validateProdMemberToken(token);
+          const entry = await _validateProdMemberToken(token);
           if (!entry) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Unauthorized' })); return; }
           // CODEX FINDING (2026-12-05, round 1, BLOCKER): a first draft parsed the query with
           // URLSearchParams and checked only q.get('id')/q.get('select') — which reads just the
@@ -8439,7 +8519,7 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
         // ── post_shares: like (POST) / unlike (DELETE) — own row only, body rebuilt from the
         // token, never the client's claimed member_id. (member_index.html toggleLike().)
         if (table === 'post_shares' && (m === 'POST' || m === 'DELETE')) {
-          const entry = _validateProdMemberToken(token);
+          const entry = await _validateProdMemberToken(token);
           if (!entry) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Unauthorized' })); return; }
           if (m === 'POST') {
             let claimed; try { claimed = JSON.parse(reqBody || '{}'); } catch { claimed = null; }
@@ -8461,7 +8541,7 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
         // ── push_subscriptions: own member_id AND own device_id only (from the token), for
         // every method. (member_index.html subscribeToPush().)
         if (table === 'push_subscriptions') {
-          const entry = _validateProdMemberToken(token);
+          const entry = await _validateProdMemberToken(token);
           if (!entry) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Unauthorized' })); return; }
           if (m === 'GET' || m === 'DELETE') {
             const q = new URLSearchParams(path.split('?')[1] || '');
@@ -8484,7 +8564,7 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
         // ── read_receipts: own member_id only (from the token), for every method.
         // (member_index.html markPostRead() + the bulk unread-check in fetchUpdates().)
         if (table === 'read_receipts') {
-          const entry = _validateProdMemberToken(token);
+          const entry = await _validateProdMemberToken(token);
           if (!entry) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Unauthorized' })); return; }
           if (m === 'GET') {
             const q = new URLSearchParams(path.split('?')[1] || '');
@@ -8505,7 +8585,7 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
         if (table !== 'posts' || m !== 'GET') {
           res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return;
         }
-        const entry = _validateProdMemberToken(token);
+        const entry = await _validateProdMemberToken(token);
         const fwdHeaders = { 'apikey': SB_KEY, 'Authorization': `Bearer ${SB_KEY}`, 'Content-Type': 'application/json', 'Prefer': 'return=representation' };
         const sbRes = await fetch(`${SB_URL}/rest/v1/${path}`, { method: m, headers: fwdHeaders });
         const text = await sbRes.text();
