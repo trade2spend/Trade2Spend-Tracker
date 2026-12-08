@@ -8470,10 +8470,34 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
           const entry = await _validateProdMemberToken(token);
           if (!entry) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Unauthorized' })); return; }
           const expectedPath = `sessions?member_id=eq.${entry.memberId}&device_id=eq.${entry.deviceId}&is_active=eq.true`;
-          let bodyOk = false;
-          try { const b = JSON.parse(reqBody || '{}'); bodyOk = b && Object.keys(b).length === 1 && 'last_active' in b; } catch { bodyOk = false; }
-          if (path !== expectedPath || !bodyOk) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return; }
-          await _memberSbForward(path, 'PATCH', reqBody);
+          // checkpoint member_logout_sync (2026-12-08) — member's own Logout button previously
+          // never told the server at all (pure client-side localStorage clear), so a logged-out
+          // device's row stayed is_active=true forever (until its 24h age-out), silently keeping
+          // the 2-device limit full. Ported from UAT's already-tested logout(), which PATCHes
+          // this exact shape. Scoped to the EXACT single-key body — same discipline as the
+          // existing heartbeat check just below, and as Gap 1's own exact-body-match check
+          // (server.js, /prod-sb) — never a looser "has is_active" check that a crafted extra
+          // field could ride along with.
+          let parsedBody = null;
+          try { parsedBody = JSON.parse(reqBody || '{}'); } catch { parsedBody = null; }
+          const isHeartbeat = parsedBody && Object.keys(parsedBody).length === 1 && 'last_active' in parsedBody;
+          const isSelfLogout = reqBody === JSON.stringify({ is_active: false });
+          if (path !== expectedPath || !(isHeartbeat || isSelfLogout)) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return; }
+          if (isHeartbeat) { await _memberSbForward(path, 'PATCH', reqBody); return; }
+          // isSelfLogout — inlined (not through _memberSbForward, which other callers share)
+          // so the confirmed updated row can be checked before revoking — same "only revoke what
+          // Supabase's own response confirms changed" discipline every Gap 1 hook already uses,
+          // never on sbRes.ok alone or a client claim.
+          const sbRes = await fetch(`${SB_URL}/rest/v1/${path}`, { method: 'PATCH', headers: _fwdHeadersMemberSb, body: reqBody });
+          const text = await sbRes.text();
+          if (sbRes.ok) {
+            try {
+              const rows = JSON.parse(text);
+              if (Array.isArray(rows) && rows.length && typeof rows[0].device_id === 'string') _revokeProdMemberDeviceToken(rows[0].device_id);
+            } catch (e) { /* malformed/empty response — nothing confirmed updated, revoke nothing */ }
+          }
+          res.writeHead(sbRes.ok ? 200 : sbRes.status, { 'Content-Type': 'application/json' });
+          res.end(text || '[]');
           return;
         }
 
