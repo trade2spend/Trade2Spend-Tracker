@@ -4943,28 +4943,13 @@
         }
     }
 
-    // checkpoint member_logout_sync (2026-12-08) — ported from UAT's already-tested logout()
-    // (uat.html, checkpoint uat_bugP01_logout_fix): previously this only cleared local storage,
-    // never told the server, so this device's sessions row stayed is_active=true forever (until
-    // its 24h age-out) — silently keeping a seat in the 2-device limit after the member thought
-    // they'd freed it. Goes through _MEMBER_SB_PROXY directly with the token in the payload
-    // (same shape the existing heartbeat already uses) — NOT sbFetch(), which doesn't route
-    // `sessions` through this door at all and would be silently rejected. Capped at 3s so a slow
-    // connection can't delay logout — goes to login either way.
-    async function logout(){
-        const memberId = localStorage.getItem('t2s_member_id');
-        const deviceId = localStorage.getItem('t2s_device_id');
-        const _tok = localStorage.getItem('t2s_member_token');
-        if (memberId && deviceId && _tok) {
-            const _logoutPath = `sessions?member_id=eq.${memberId}&device_id=eq.${deviceId}&is_active=eq.true`;
-            await Promise.race([
-                fetch(_MEMBER_SB_PROXY, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ token: _tok, path: _logoutPath, method: 'PATCH', body: JSON.stringify({ is_active: false }) })
-                }).catch(() => {}),
-                new Promise(r => setTimeout(r, 3000))
-            ]);
-        }
-        ['t2s_member_id','t2s_mobile','t2s_last_login','t2s_mode','t2s_lock_until','t2s_last_active','t2s_member_token'].forEach(k=>localStorage.removeItem(k));
+    // ROLLBACK 2026-12-08 (Tushar's decision): checkpoint member_logout_sync reverted to the
+    // pre-Dec-8 logout(). Marking this device's session inactive switched off its PIN, because
+    // Production stores PINs on session rows and only trusts active ones: a member logging out
+    // on their only device could never log in again. Stays this way until Production's member
+    // login is replaced with UAT's (PIN on the member record), where logout is safe.
+    function logout(){
+        ['t2s_member_id','t2s_mobile','t2s_last_login','t2s_mode','t2s_lock_until','t2s_last_active'].forEach(k=>localStorage.removeItem(k));
         window.location.href='login.html';
     }
 
