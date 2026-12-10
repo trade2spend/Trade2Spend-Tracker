@@ -6925,7 +6925,10 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
             // exact device instead of inserting a second one for the same (member,device) pair.
             const priorRow = await sbFetchUat(`sessions?member_id=eq.${memberId}&device_id=eq.${deviceId}&select=id`);
             if (priorRow && priorRow.length) {
-              await sbFetchUat(`sessions?id=eq.${priorRow[0].id}`, { method: 'PATCH', body: JSON.stringify({ is_active: true, last_active: nowIso, failed_attempts_today: 0, locked_until: null }) });
+              // checkpoint device_type_refresh_fix (2026-12-10) — also write the freshly-detected
+              // device_type on reactivation, not just on first insert (was staying stuck at
+              // whatever this row's very first login detected, forever).
+              await sbFetchUat(`sessions?id=eq.${priorRow[0].id}`, { method: 'PATCH', body: JSON.stringify({ is_active: true, last_active: nowIso, failed_attempts_today: 0, locked_until: null, device_type: deviceType }) });
             } else {
               await sbFetchUat('sessions', { method: 'POST', body: JSON.stringify({ member_id: memberId, device_id: deviceId, device_type: deviceType, device_name: 'Unknown', is_active: true, last_active: nowIso }) });
             }
@@ -6984,7 +6987,9 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
             sbFetchUat(`members?id=eq.${memberId}`, { method: 'PATCH', body: JSON.stringify({ pin_hash: bcrypt.hashSync(pin, 10) }) }).catch(() => {});
           }
           if (isRegisteredDevice) {
-            await sbFetchUat(`sessions?id=eq.${registeredRow.id}`, { method: 'PATCH', body: JSON.stringify({ last_active: nowIso, failed_attempts_today: 0, locked_until: null }) });
+            // checkpoint device_type_refresh_fix (2026-12-10) — see note at the setup-pin
+            // reactivation above; same fix, same reason.
+            await sbFetchUat(`sessions?id=eq.${registeredRow.id}`, { method: 'PATCH', body: JSON.stringify({ last_active: nowIso, failed_attempts_today: 0, locked_until: null, device_type: deviceType }) });
             _uatFreshActiveSessions(memberId).catch(() => {}); // session_24h: also tidy this member's old rows (this device was just refreshed)
           } else {
             // checkpoint device_limit_atomic (2026-12-04) — same lock as /uat-setup-pin above;
@@ -6997,7 +7002,9 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
               // device — e.g. one that was previously locked as an unregistered device and has
               // now proven it knows the PIN. Reactivate it rather than inserting a duplicate.
               if (registeredRow) {
-                await sbFetchUat(`sessions?id=eq.${registeredRow.id}`, { method: 'PATCH', body: JSON.stringify({ is_active: true, last_active: nowIso, failed_attempts_today: 0, locked_until: null }) });
+                // checkpoint device_type_refresh_fix (2026-12-10) — see note at the setup-pin
+                // reactivation above; same fix, same reason.
+                await sbFetchUat(`sessions?id=eq.${registeredRow.id}`, { method: 'PATCH', body: JSON.stringify({ is_active: true, last_active: nowIso, failed_attempts_today: 0, locked_until: null, device_type: deviceType }) });
               } else {
                 await sbFetchUat('sessions', { method: 'POST', body: JSON.stringify({ member_id: memberId, device_id: deviceId, device_type: deviceType, device_name: 'Unknown', is_active: true, last_active: nowIso }) });
               }
@@ -8259,7 +8266,10 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
             const existing = await sbFetch(`sessions?member_id=eq.${memberId}&device_id=eq.${deviceId}&select=id`);
             const existingRow = (existing && existing.length) ? existing[0] : null;
             if (existingRow) {
-              await sbFetch(`sessions?id=eq.${existingRow.id}`, { method: 'PATCH', body: JSON.stringify({ is_active: true, last_active: nowIso, failed_attempts_today: 0, locked_until: null, session_token_hash: _passHash, session_token_expires_at: _passExpiresAtIso }) });
+              // checkpoint device_type_refresh_fix (2026-12-10) — also write the freshly-detected
+              // device_type on reactivation, not just on first insert (same gap, same fix, as
+              // UAT's equivalent spots above — this is the Production side of it).
+              await sbFetch(`sessions?id=eq.${existingRow.id}`, { method: 'PATCH', body: JSON.stringify({ is_active: true, last_active: nowIso, failed_attempts_today: 0, locked_until: null, session_token_hash: _passHash, session_token_expires_at: _passExpiresAtIso, device_type: deviceType }) });
             } else {
               await sbFetch('sessions', { method: 'POST', body: JSON.stringify({ member_id: memberId, device_id: deviceId, device_type: deviceType, device_name: 'Unknown', is_active: true, last_active: nowIso, session_token_hash: _passHash, session_token_expires_at: _passExpiresAtIso }) });
             }
@@ -8324,7 +8334,9 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
           const _passHash = _sha256Hex(_passToken);
           const _passExpiresAtIso = new Date(_passExpiresAtMs).toISOString();
           if (isRegisteredDevice) {
-            await sbFetch(`sessions?id=eq.${own.id}`, { method: 'PATCH', body: JSON.stringify({ is_active: true, last_active: nowIso, failed_attempts_today: 0, locked_until: null, session_token_hash: _passHash, session_token_expires_at: _passExpiresAtIso }) });
+            // checkpoint device_type_refresh_fix (2026-12-10) — see note at Production
+            // /setup-pin's reactivation above; same fix, same reason.
+            await sbFetch(`sessions?id=eq.${own.id}`, { method: 'PATCH', body: JSON.stringify({ is_active: true, last_active: nowIso, failed_attempts_today: 0, locked_until: null, session_token_hash: _passHash, session_token_expires_at: _passExpiresAtIso, device_type: deviceType }) });
           } else {
             // checkpoint device_limit_atomic (2026-12-04) — same lock as /setup-pin above;
             // shared per-member queue, since both routes can register a new device.
@@ -8332,7 +8344,9 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
               const allActive = await _prodFreshActiveSessions(memberId);
               if (allActive && allActive.length >= 2) return { ok: false };
               if (own) {
-                await sbFetch(`sessions?id=eq.${own.id}`, { method: 'PATCH', body: JSON.stringify({ is_active: true, last_active: nowIso, failed_attempts_today: 0, locked_until: null, session_token_hash: _passHash, session_token_expires_at: _passExpiresAtIso }) });
+                // checkpoint device_type_refresh_fix (2026-12-10) — see note at Production
+                // /setup-pin's reactivation above; same fix, same reason.
+                await sbFetch(`sessions?id=eq.${own.id}`, { method: 'PATCH', body: JSON.stringify({ is_active: true, last_active: nowIso, failed_attempts_today: 0, locked_until: null, session_token_hash: _passHash, session_token_expires_at: _passExpiresAtIso, device_type: deviceType }) });
               } else {
                 await sbFetch('sessions', { method: 'POST', body: JSON.stringify({ member_id: memberId, device_id: deviceId, device_type: deviceType, device_name: 'Unknown', is_active: true, last_active: nowIso, session_token_hash: _passHash, session_token_expires_at: _passExpiresAtIso }) });
               }
