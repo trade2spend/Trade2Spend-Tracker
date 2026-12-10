@@ -776,6 +776,17 @@
             <a href="https://t.me/tusharview" class="btn-primary" style="text-align:center;">Join Premium → Message @tusharview</a>
             <a href="https://t.me/trade2spend" class="btn-secondary" style="text-align:center;">Free Telegram Channel @trade2spend</a>
         </div>
+
+        <!-- checkpoint piece2_manage_devices (2026-12-10) — placed as the LAST element
+             inside #about's own container, as its own separate card (sibling to the one
+             above), same placement UAT uses. Must stay inside this exact container — a
+             past incident in this project happened from a new card landing just outside
+             a tab's own container and rendering on every tab at once. -->
+        <div style="background:var(--card-bg);padding:24px;border-radius:12px;border:1px solid var(--border);">
+            <p style="font-size:0.7rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.08em;margin-bottom:10px;">Manage Devices</p>
+            <p style="font-size:0.78rem;color:var(--text-muted);margin-bottom:14px;">Devices currently logged into your account. Remove any you don't recognize or no longer use.</p>
+            <div id="manage-devices-list"><p style="font-size:0.78rem;color:var(--text-muted);">Loading…</p></div>
+        </div>
     </div>
 
 
@@ -1045,6 +1056,7 @@
         }
         if (tabId === 'performance') fetchPerformance();
         if (tabId === 'markets') { fetchMarketData(); _renderMqpTrades(); fetchMarketPreview(); }
+        if (tabId === 'about') loadManageDevices(); // checkpoint piece2_manage_devices (2026-12-10)
         // Show compose card only on Trade Alert tab (if admin)
         const _compose = document.getElementById('admin-trade-compose');
         if (_compose && _compose.dataset.isAdmin === 'true') {
@@ -4963,6 +4975,84 @@
         }
         ['t2s_member_id','t2s_mobile','t2s_last_login','t2s_mode','t2s_lock_until','t2s_last_active','t2s_member_token'].forEach(k=>localStorage.removeItem(k));
         window.location.href='login.html';
+    }
+
+    // checkpoint piece2_manage_devices (2026-12-10) — ported from UAT's uat.html (same
+    // function names/logic, _mdFormatLastActive/loadManageDevices/removeDevice), only the
+    // proxy call swapped for Production's own _MEMBER_SB_PROXY + token pattern (the same
+    // one logout()/the heartbeat already use above).
+    function _mdFormatLastActive(iso){
+        try {
+            const d = new Date(iso);
+            const mins = Math.round((Date.now() - d.getTime()) / 60000);
+            if (mins < 1) return 'Active just now';
+            if (mins < 60) return `Active ${mins}m ago`;
+            const hrs = Math.round(mins / 60);
+            if (hrs < 24) return `Active ${hrs}h ago`;
+            return 'Active ' + d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', day:'numeric', month:'short' });
+        } catch(e) { return ''; }
+    }
+
+    async function _memberSbCall(path, method, body){
+        const _tok = localStorage.getItem('t2s_member_token');
+        if (!_tok) return null;
+        const res = await fetch(_MEMBER_SB_PROXY, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token: _tok, path, method, body: body || null }) });
+        if (!res.ok) throw new Error('sb ' + res.status);
+        const text = await res.text();
+        return text ? JSON.parse(text) : [];
+    }
+
+    async function loadManageDevices(){
+        const list = document.getElementById('manage-devices-list');
+        if (!list) return;
+        const memberId = localStorage.getItem('t2s_member_id');
+        const myDid = localStorage.getItem('t2s_device_id');
+        if (!memberId || !localStorage.getItem('t2s_member_token')) { list.innerHTML = '<p style="font-size:0.78rem;color:var(--text-muted);">No active devices found.</p>'; return; }
+        list.innerHTML = '<p style="font-size:0.78rem;color:var(--text-muted);">Loading…</p>';
+        try {
+            const rows = await _memberSbCall(`sessions?member_id=eq.${memberId}&is_active=eq.true&select=id,device_id,device_type,last_active&order=last_active.desc`, 'GET');
+            if (!rows || !rows.length) { list.innerHTML = '<p style="font-size:0.78rem;color:var(--text-muted);">No active devices found.</p>'; return; }
+            // Fail closed: only offer Remove when exactly one row confidently matches this
+            // browser's own device_id — if that's ever ambiguous (0 or 2+ matches), show no
+            // Remove buttons at all rather than risk removing the wrong row. Matches UAT exactly.
+            const myMatches = rows.filter(r => r.device_id === myDid);
+            const canIdentifyMine = !!myDid && myMatches.length === 1;
+            list.innerHTML = rows.map(r => {
+                const isMine = canIdentifyMine && r.device_id === myDid;
+                const label = r.device_type === 'desktop' ? '🖥️ Desktop' : '📱 Mobile';
+                const when = r.last_active ? _mdFormatLastActive(r.last_active) : '';
+                const action = isMine
+                    ? '<span style="font-size:0.68rem;font-weight:700;color:var(--primary);">This device</span>'
+                    : (canIdentifyMine ? `<button onclick="removeDevice('${r.id}','${r.device_id}')" style="font-size:0.72rem;font-weight:700;color:#dc2626;background:none;border:1px solid #fecaca;border-radius:8px;padding:5px 10px;cursor:pointer;font-family:inherit;">Remove</button>` : '');
+                return `<div style="display:flex;align-items:center;justify-content:space-between;padding:12px 0;border-bottom:1px solid var(--border);">
+                    <div>
+                        <div style="font-size:0.84rem;font-weight:700;color:var(--text-main);">${label}</div>
+                        <div style="font-size:0.68rem;color:var(--text-muted);">${when}</div>
+                    </div>
+                    ${action}
+                </div>`;
+            }).join('');
+        } catch(e) {
+            list.innerHTML = '<p style="font-size:0.78rem;color:var(--text-muted);">Could not load devices.</p>';
+        }
+    }
+
+    async function removeDevice(sessionId, deviceId){
+        if (!confirm('This device will be logged out immediately and will need to re-enter the PIN to log in again. Continue?')) return;
+        const memberId = localStorage.getItem('t2s_member_id');
+        if (!localStorage.getItem('t2s_member_token')) { alert('Could not remove this device. Please try again.'); return; }
+        try {
+            // Target by this exact session row's own id (not just member+device) so a stale
+            // duplicate row for the same device could never be patched by accident. Server
+            // regenerates the actual locked_until value fresh — this client-sent one is just
+            // part of the required shape, matching UAT exactly.
+            await _memberSbCall(`sessions?id=eq.${sessionId}&member_id=eq.${memberId}&device_id=eq.${deviceId}`, 'PATCH',
+                JSON.stringify({ is_active: false, locked_until: new Date(Date.now() + 30*60000).toISOString(), failed_attempts_today: 0 }));
+            loadManageDevices();
+        } catch(e) {
+            alert('Could not remove this device. Please try again.');
+        }
     }
 
     function toggleCurrMonthDetail() {
