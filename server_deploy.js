@@ -8101,31 +8101,18 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
   // ── PRODUCTION MEMBER LOGIN — POST /verify-pin, POST /setup-pin (checkpoint wp3_priority_a,
   // 2026-11-28, isolated candidate — REVISED 2026-11-29 after independent review found a
   // critical account-takeover gap in the first draft) ─────────────────────────────────────────
-  // Moves PIN compare server-side. Previously 100% client-side in login.html. Mirrors
-  // PRODUCTION's OWN existing schema — pin_hash lives on `sessions`, one row per device, NOT on
-  // `members` like UAT.
+  // Moves PIN compare server-side. Previously 100% client-side in login.html.
   //
-  // FIX 2026-11-29 (review item 1, CRITICAL): the first draft let anyone who knew/guessed a
-  // member_id call /setup-pin with a fresh device_id and establish a brand-new PIN + token for
-  // that account — "no session row on THIS device" was wrongly treated as proof the member had
-  // never set a PIN anywhere. Now distinguishes 3 cases before allowing a write:
-  //   (a) Genuine first-time setup — no pin_hash exists on ANY of this member's sessions rows.
-  //   (b) Additional device for a member who ALREADY has a PIN — REJECTED outright; the only
-  //       legitimate way to add a device for such a member is /verify-pin's existing
-  //       cross-device fallback, which requires entering the real, already-set PIN. A fresh
-  //       /setup-pin call can never succeed for such a member, from any device.
-  //   (c) PIN reset after an authorized admin action — resolves to case (a) automatically once
-  //       an admin has nulled the member's pin_hash (now itself admin-token-gated — see
-  //       /prod-sb's PROD_SB_MEMBER_SESSION_ADMIN_ONLY below), so no separate flag is needed;
-  //       the authorization comes from the admin action that made case (a) true again, not from
-  //       anything this route itself decides.
-  // Device-ownership evidence for case (a) uses `consent_audit_log` (a table that genuinely
-  // exists in production and already records device_id for every self-applied access request —
-  // confirmed by reading POST /submit-access-request directly) rather than UAT's `audit_log`
-  // (which does not exist on production). A member with zero consent_audit_log rows (added
-  // directly by the admin, never self-applied) is allowed from any device — the SAME accepted
-  // risk UAT's own pin_setup_first_time_device_lock documents for the identical underlying case
-  // (Tushar's 2026-11-22 decision), not a new risk invented here.
+  // checkpoint piece1_pin_storage_migration (2026-12-09) — SUPERSEDES the paragraph that used to
+  // sit here describing "pin_hash lives on sessions, one row per device" and the 3-case
+  // consent_audit_log design below it. That design, and the account-takeover fix it describes,
+  // are now history, not current behavior — see the piece1_pin_storage_migration comments inline
+  // in /setup-pin and /verify-pin below for the current design (PIN on members.pin_hash, one
+  // value per member, matching UAT; device-ownership check via audit_log login history, falling
+  // back to access_requests only when there's no history yet). The old account-takeover gap this
+  // paragraph used to describe cannot recur under the new design either: the atomic conditional
+  // write (`members?...&pin_hash=is.null` PATCH) means a /setup-pin call can only ever succeed
+  // once per member, from any device, full stop — there is no second "case" to separately reject.
   //
   // REVERTED 2026-11-29 (Tushar's explicit decision, acceptance review): the per-MEMBER
   // sentinel layer added under "review item 4" has been removed entirely. Lockout is back to
@@ -8179,23 +8166,17 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
           let members;
           if (parsed.mobile) {
             if (!/^\+91\d{10}$/.test(String(parsed.mobile))) { res.end(JSON.stringify({ exists: false })); return; }
-            members = await sbFetch(`members?mobile=eq.${encodeURIComponent(parsed.mobile)}&select=id,status`);
+            members = await sbFetch(`members?mobile=eq.${encodeURIComponent(parsed.mobile)}&select=id,status,pin_hash`);
           } else if (parsed.member_id) {
-            members = await sbFetch(`members?id=eq.${String(parsed.member_id)}&status=eq.enabled&select=id,status`);
+            members = await sbFetch(`members?id=eq.${String(parsed.member_id)}&status=eq.enabled&select=id,status,pin_hash`);
           } else { res.end(JSON.stringify({ exists: false })); return; }
           if (!members || !members.length) { res.end(JSON.stringify({ exists: false })); return; }
           const member = members[0];
           if (member.status === 'disabled') { res.end(JSON.stringify({ exists: true, memberId: member.id, disabled: true })); return; }
-          // FIX 2026-11-29 (4th review round): both lookups now require is_active=eq.true —
-          // an inactive session's PIN must not be reported as a live, loggable-in credential
-          // (matches the original production filtering in login.html's checkMobile()).
-          const ownRow = await sbFetch(`sessions?member_id=eq.${member.id}&device_id=eq.${deviceId}&is_active=eq.true&select=pin_hash`);
-          let hasPin = !!(ownRow && ownRow.length && ownRow[0].pin_hash);
-          if (!hasPin) {
-            const anyRow = await sbFetch(`sessions?member_id=eq.${member.id}&pin_hash=not.is.null&is_active=eq.true&select=id&limit=1`);
-            hasPin = !!(anyRow && anyRow.length);
-          }
-          res.end(JSON.stringify({ exists: true, memberId: member.id, hasPin })); return;
+          // checkpoint piece1_pin_storage_migration (2026-12-09) — the PIN now lives once on
+          // members.pin_hash (not per-device on sessions), so "does this member have a PIN"
+          // is just this one field — no sessions lookup needed any more.
+          res.end(JSON.stringify({ exists: true, memberId: member.id, hasPin: !!member.pin_hash })); return;
         }
 
         // ── POST /check-lock — narrow lock-status check for ONE exact (member_id, device_id)
@@ -8219,86 +8200,71 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
         const deviceType = /Mobi|Android/i.test(req.headers['user-agent'] || '') ? 'mobile' : 'desktop';
         const nowIso = new Date().toISOString();
 
-        const members = await sbFetch(`members?id=eq.${memberId}&status=eq.enabled&select=id,tier,is_admin,free_access`);
+        const members = await sbFetch(`members?id=eq.${memberId}&status=eq.enabled&select=id,tier,is_admin,free_access,pin_hash`);
         if (!members || !members.length) { res.end(JSON.stringify({ success: false, disabled: true })); return; }
         const member = members[0];
 
         // ── POST /setup-pin ───────────────────────────────────────────────
+        // checkpoint piece1_pin_storage_migration (2026-12-09) — the real PIN now lives once on
+        // members.pin_hash (not per-device on sessions.pin_hash). Device-ownership check moves
+        // to UAT's own tested design (Tushar's decision C, 2026-12-09): a member with ANY prior
+        // successful login (audit_log, event_type='login_success') must set up again only from a
+        // device that has itself logged in before — this is what actually fixes the 88…8/77…77
+        // stuck-account bug, because it isn't limited to the ONE original applying device the
+        // way consent_audit_log was. A member with zero login history yet (true first-time setup)
+        // is checked against their access_requests device instead; admin-added members with zero
+        // access_requests rows are unlocked from any device, unchanged from today.
         if (urlPath === '/setup-pin') {
           if (PIN_WEAK_LIST.includes(pin)) { res.end(JSON.stringify({ success: false })); return; }
 
-          // Case (b): a PIN already exists SOMEWHERE for this member — reject outright. This is
-          // the fix for review item 1. A fresh PIN must never be settable once a real one
-          // exists, from ANY device, regardless of whether THIS device has a row yet.
-          const anyPinAnywhere = await sbFetch(`sessions?member_id=eq.${memberId}&pin_hash=not.is.null&select=id&limit=1`);
-          // FIX 2026-11-29 (3rd review round): sbFetch() never checks response.ok (it's a
-          // global helper with 50+ other call sites across this file — NOT changed here, kept
-          // strictly local to this one check per instruction). A non-2xx PostgREST error
-          // response with a JSON OBJECT body (e.g. {"message":"...","code":"..."}) parses
-          // successfully but is not an array; the old `anyPinAnywhere && anyPinAnywhere.length`
-          // check read that object's undefined `.length` as falsy — i.e. "nothing found" — and
-          // let setup proceed. That's fail-OPEN, reopening the exact account-takeover path
-          // review item 1 closed, triggerable by any transient Supabase error at this one call.
-          // Only a CONFIRMED array (empty or not) may decide anything now; anything else
-          // (non-array, null, undefined, an error object) fails CLOSED.
-          if (!Array.isArray(anyPinAnywhere)) { res.end(JSON.stringify({ success: false, error: 'pin_check_failed' })); return; }
-          if (anyPinAnywhere.length) { res.end(JSON.stringify({ success: false, pinExistsElsewhere: true })); return; }
-
-          // Case (a)/(c): no PIN exists anywhere right now. Verify the calling device against
-          // this member's own self-apply device history in consent_audit_log (see comment block
-          // above for why this table, not UAT's audit_log/access_requests.device_id).
-          const priorDeviceRows = await sbFetch(`consent_audit_log?member_id=eq.${memberId}&select=device_id`);
-          const knownDevices = (priorDeviceRows || []).map(r => r.device_id).filter(Boolean);
-          if (knownDevices.length && !knownDevices.includes(deviceId)) {
-            res.end(JSON.stringify({ success: false, deviceMismatch: true })); return;
+          const priorAnySuccess = await sbFetch(`audit_log?event_type=eq.login_success&member_id=eq.${memberId}&select=id&limit=1`);
+          if (!Array.isArray(priorAnySuccess)) { res.end(JSON.stringify({ success: false, error: 'pin_check_failed' })); return; } // fails CLOSED — same discipline as the old anyPinAnywhere check
+          if (priorAnySuccess.length) {
+            const priorThisDevice = await sbFetch(`audit_log?event_type=eq.login_success&member_id=eq.${memberId}&device_id=eq.${deviceId}&select=id&limit=1`);
+            if (!Array.isArray(priorThisDevice)) { res.end(JSON.stringify({ success: false, error: 'pin_check_failed' })); return; }
+            if (!priorThisDevice.length) { res.end(JSON.stringify({ success: false, deviceNotRegistered: true })); return; }
+          } else {
+            const priorReqs = await sbFetch(`access_requests?member_id=eq.${memberId}&select=device_id`);
+            if (!Array.isArray(priorReqs)) { res.end(JSON.stringify({ success: false, error: 'pin_check_failed' })); return; }
+            const priorReqsWithDevice = priorReqs.filter(r => r.device_id);
+            if (priorReqsWithDevice.length && !priorReqsWithDevice.some(r => r.device_id === deviceId)) {
+              res.end(JSON.stringify({ success: false, deviceMismatch: true })); return;
+            }
           }
 
-          const existing = await sbFetch(`sessions?member_id=eq.${memberId}&device_id=eq.${deviceId}&select=id,pin_hash`);
-          const existingRow = (existing && existing.length) ? existing[0] : null;
-          if (existingRow && existingRow.pin_hash) { res.end(JSON.stringify({ success: false, alreadySet: true })); return; } // defensive second gate; anyPinAnywhere above should already have caught this
-
-          // No PRE-write 2-device check here — unlike UAT (single member-level pin_hash,
-          // sessions rows can pre-exist independently of it), Production's PIN lives on the
-          // SESSION row itself (anyPinAnywhere above), so for a single sequential request
-          // /setup-pin can only ever succeed once per member: once a write lands, anyPinAnywhere
-          // is non-empty forever after, and every later device goes through /verify-pin's
-          // cross-device fallback (which requires the real PIN and carries its own 2-device
-          // check below). A pre-write check here would be unreachable in that single-request
-          // case. CODEX FINDING (fullscope_2device, round 1, BLOCKER): this reasoning does NOT
-          // hold for CONCURRENT requests — two or more simultaneous /setup-pin calls for the
-          // same never-set-up member can all pass anyPinAnywhere before any of them writes,
-          // each then registering a different device, exceeding the 2-device cap. The POST-write
-          // recheck below (ported from UAT, previously removed in error) is what actually closes
-          // this gap, not the pre-write check.
-          // checkpoint device_limit_atomic (2026-12-04) — the write + post-write recheck now
-          // run inside withProdMemberDeviceLock, closing the concurrent-request race (CODEX
-          // FINDING above, fullscope_2device round 1 BLOCKER, and round 2's further-refined
-          // finding) for real, rather than relying on the recheck alone. Logic inside is
-          // unchanged; only the res.end()+return calls become a return value used below.
-          // checkpoint prod_pass_sessions_column (2026-12-07) — the pass is generated here,
-          // before the write, so its hash can be saved on the SAME sessions row this call
-          // already writes (not a second write). _issueProdMemberToken below is given this
-          // exact token + expiry so the in-memory entry matches the durable row byte for byte.
+          // checkpoint device_limit_atomic (2026-12-04) — unchanged: the 2-device check still
+          // runs inside withProdMemberDeviceLock, closing the concurrent-request race.
+          // checkpoint prod_pass_sessions_column (2026-12-07) — unchanged: the pass is generated
+          // before the write so its hash rides along on the same sessions row this call writes.
           const _passToken = crypto.randomBytes(24).toString('hex');
           const _passExpiresAtMs = Date.now() + PROD_MEMBER_TOKEN_TTL_MS;
           const _passHash = _sha256Hex(_passToken);
           const _passExpiresAtIso = new Date(_passExpiresAtMs).toISOString();
           const _setupLimit = await withProdMemberDeviceLock(memberId, async () => {
-            const newHash = bcrypt.hashSync(pin, 10);
-            let written;
-            if (existingRow) {
-              written = await sbFetch(`sessions?id=eq.${existingRow.id}`, { method: 'PATCH', body: JSON.stringify({ pin_hash: newHash, is_active: true, last_active: nowIso, failed_attempts_today: 0, locked_until: null, session_token_hash: _passHash, session_token_expires_at: _passExpiresAtIso }) });
-            } else {
-              written = await sbFetch('sessions', { method: 'POST', body: JSON.stringify({ member_id: memberId, device_id: deviceId, device_type: deviceType, device_name: 'Unknown', pin_hash: newHash, is_active: true, last_active: nowIso, session_token_hash: _passHash, session_token_expires_at: _passExpiresAtIso }) });
-            }
-            // FIX 2026-11-29 (review item 5's write-failure case): verify the write actually
-            // produced a row before issuing a token — a Supabase/network failure here must never
-            // silently "succeed" with no real PIN stored.
-            if (!written || !written.length) return { ok: false, reason: 'write_failed' };
+            const allActive = await _prodFreshActiveSessions(memberId);
+            if (allActive && allActive.length >= 2) return { ok: false, reason: 'limitReached' };
 
-            // Post-write recheck (ported from UAT's checkpoint session_24h) — kept as a
-            // defensive second check now that the lock above is the real fix; if this device
-            // landed as the 3rd+ fresh active row for this member, deactivate it and refuse.
+            // Atomic conditional write (ported from UAT's checkpoint pin_hash_setup_identity) —
+            // exactly one caller can ever win this transition. A 0-row response means pin_hash
+            // was already non-null (lost a race, or a PIN already exists) — this is now the ONE
+            // place that decides "already set," replacing the old separate anyPinAnywhere read.
+            const newHash = bcrypt.hashSync(pin, 10);
+            const written = await sbFetch(`members?id=eq.${memberId}&pin_hash=is.null`, { method: 'PATCH', body: JSON.stringify({ pin_hash: newHash }) });
+            if (!Array.isArray(written)) return { ok: false, reason: 'write_failed' };
+            if (!written.length) return { ok: false, reason: 'pinExistsElsewhere' };
+
+            // Session row no longer carries the PIN — it's purely the device/lockout/pass record.
+            // Reactivate a pre-existing row for this exact device instead of inserting a
+            // duplicate (mirrors UAT exactly).
+            const existing = await sbFetch(`sessions?member_id=eq.${memberId}&device_id=eq.${deviceId}&select=id`);
+            const existingRow = (existing && existing.length) ? existing[0] : null;
+            if (existingRow) {
+              await sbFetch(`sessions?id=eq.${existingRow.id}`, { method: 'PATCH', body: JSON.stringify({ is_active: true, last_active: nowIso, failed_attempts_today: 0, locked_until: null, session_token_hash: _passHash, session_token_expires_at: _passExpiresAtIso }) });
+            } else {
+              await sbFetch('sessions', { method: 'POST', body: JSON.stringify({ member_id: memberId, device_id: deviceId, device_type: deviceType, device_name: 'Unknown', is_active: true, last_active: nowIso, session_token_hash: _passHash, session_token_expires_at: _passExpiresAtIso }) });
+            }
+
+            // Post-write recheck — defensive second check now that the lock above is the real fix.
             const recheck = await _prodFreshActiveSessions(memberId);
             if (recheck && recheck.length > 2) {
               await sbFetch(`sessions?member_id=eq.${memberId}&device_id=eq.${deviceId}&is_active=eq.true`, { method: 'PATCH', body: JSON.stringify({ is_active: false }), headers: { 'Prefer': 'return=minimal' } });
@@ -8307,9 +8273,13 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
             return { ok: true };
           });
           if (!_setupLimit.ok) {
-            const _err = _setupLimit.reason === 'write_failed' ? { error: 'write_failed' } : { limitReached: true };
+            const _err = _setupLimit.reason === 'write_failed' ? { error: 'write_failed' } : { [_setupLimit.reason]: true };
             res.end(JSON.stringify({ success: false, ..._err })); return;
           }
+
+          // Best-effort login-history record — this is the data the device-ownership check
+          // above (and future setups/resets) relies on. Fire-and-forget, same as UAT.
+          sbFetch('audit_log', { method: 'POST', body: JSON.stringify({ event_type: 'login_success', member_id: memberId, device_id: deviceId, device_type: deviceType, event_data: { tier: member.tier, via: 'setup' } }) }).catch(() => {});
 
           const _setupToken = _issueProdMemberToken(memberId, deviceId, member.tier, member.is_admin, member.free_access, _passToken, _passExpiresAtMs);
           _prodActivity.savePass(_setupToken, memberId, deviceId, PROD_MEMBER_TOKEN_TTL_MS).catch(e => console.error('[prod-activity] savePass', e.message));
@@ -8317,62 +8287,55 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
         }
 
         // ── POST /verify-pin ──────────────────────────────────────────────
-        // Own-device row — still matched WITHOUT an is_active filter on the QUERY itself (so
-        // an inactive-but-locked device's lock state remains visible to both this route and
-        // /check-lock — lockout must never become invisible just because a device was
-        // deactivated). is_active is instead added to the SELECTed columns and checked
-        // explicitly below, at the one place that actually decides eligibility to authenticate.
-        // FIX 2026-11-29 (4th review round): an inactive own-device row's pin_hash must not be
-        // usable to log in directly — see TRADE2SPEND_WP3_SECURITY_REPORT.md follow-up
-        // investigation. Lockout visibility/counting (immediately below and in the wrong-PIN
-        // branch further down) is deliberately UNCHANGED — both still run against `own`
-        // regardless of `own.is_active`.
-        const ownRows = await sbFetch(`sessions?member_id=eq.${memberId}&device_id=eq.${deviceId}&select=id,pin_hash,is_active,failed_attempts_today,locked_until`);
+        // checkpoint piece1_pin_storage_migration (2026-12-09) — the real PIN now lives once on
+        // members.pin_hash, read the same way no matter which device asks. `own` (this device's
+        // sessions row) is now purely the device/lockout/pass record — it is NEVER the source of
+        // the PIN to compare against, and no longer needs pin_hash in its select at all.
+        const ownRows = await sbFetch(`sessions?member_id=eq.${memberId}&device_id=eq.${deviceId}&select=id,is_active,failed_attempts_today,locked_until`);
         const own = (ownRows && ownRows.length) ? ownRows[0] : null;
 
         if (own && own.locked_until && new Date(own.locked_until) > new Date()) {
           res.end(JSON.stringify({ success: false, locked: true, locked_until: own.locked_until })); return;
         }
 
-        let authRow = (own && own.pin_hash && own.is_active) ? own : null;
-        let isCrossDevice = false;
-        if (!authRow) {
-          // Mirrors login.html's existing checkMobile() cross-device fallback exactly: no
-          // USABLE PIN on THIS device (either no row, or an inactive one) — check the member's
-          // most-recently-active OTHER device. FIX 2026-11-29: now filtered to is_active=eq.true
-          // — an inactive device's row must not be selectable as a cross-device credential source.
-          const anyRows = await sbFetch(`sessions?member_id=eq.${memberId}&pin_hash=not.is.null&is_active=eq.true&order=last_active.desc&limit=1&select=id,pin_hash`);
-          if (anyRows && anyRows.length) { authRow = anyRows[0]; isCrossDevice = true; }
-        }
-        if (!authRow) { res.end(JSON.stringify({ success: false })); return; } // no PIN set anywhere yet for this member
+        if (!member.pin_hash) { res.end(JSON.stringify({ success: false })); return; } // no PIN set yet for this member
 
         let isMatch = false;
-        if (_pinIsBcrypt(authRow.pin_hash)) isMatch = bcrypt.compareSync(pin, authRow.pin_hash);
-        else if (_pinIsLegacySha256(authRow.pin_hash)) isMatch = (_pinLegacyHash(pin) === authRow.pin_hash);
+        if (_pinIsBcrypt(member.pin_hash)) isMatch = bcrypt.compareSync(pin, member.pin_hash);
+        else if (_pinIsLegacySha256(member.pin_hash)) isMatch = (_pinLegacyHash(pin) === member.pin_hash);
         // Any other stored format: isMatch stays false — fail closed, never silently authenticate.
 
+        // isRegisteredDevice (ported from UAT exactly): this device already has a currently
+        // ACTIVE row — a refresh, not a new registration, so it skips the 2-device check
+        // entirely. A row that exists but is inactive (e.g. previously blocked/logged-out) is
+        // reactivated below, inside the lock, instead of being ignored in favour of inserting a
+        // duplicate — closes a gap the old cross-device-fallback design had (it only ever looked
+        // at OTHER devices once this device's own row was unusable, never at reviving this one).
+        const isRegisteredDevice = !!(own && own.is_active);
+
         if (isMatch) {
-          const freshHash = _pinIsLegacySha256(authRow.pin_hash) ? bcrypt.hashSync(pin, 10) : authRow.pin_hash;
-          // checkpoint prod_pass_sessions_column (2026-12-07) — same pre-generate-then-write-
-          // once pattern as /setup-pin above: the pass is created here so its hash can ride
-          // along in the SAME sessions write this route already makes below.
+          if (_pinIsLegacySha256(member.pin_hash)) {
+            sbFetch(`members?id=eq.${memberId}`, { method: 'PATCH', body: JSON.stringify({ pin_hash: bcrypt.hashSync(pin, 10) }) }).catch(() => {});
+          }
+          // checkpoint prod_pass_sessions_column (2026-12-07) — unchanged: the pass is created
+          // here so its hash rides along on the same sessions write this route already makes.
           const _passToken = crypto.randomBytes(24).toString('hex');
           const _passExpiresAtMs = Date.now() + PROD_MEMBER_TOKEN_TTL_MS;
           const _passHash = _sha256Hex(_passToken);
           const _passExpiresAtIso = new Date(_passExpiresAtMs).toISOString();
-          if (isCrossDevice) {
-            // 2-device limit (ported from UAT's checkpoint session_24h) — this exact device has
-            // no usable active row yet, so registering it is a NEW device for this member. An
-            // already-active own device (the `else` branch below) is a refresh, not a new
-            // registration, and correctly skips this check entirely, same as UAT's
-            // isRegisteredDevice bypass.
+          if (isRegisteredDevice) {
+            await sbFetch(`sessions?id=eq.${own.id}`, { method: 'PATCH', body: JSON.stringify({ is_active: true, last_active: nowIso, failed_attempts_today: 0, locked_until: null, session_token_hash: _passHash, session_token_expires_at: _passExpiresAtIso }) });
+          } else {
             // checkpoint device_limit_atomic (2026-12-04) — same lock as /setup-pin above;
-            // shared per-member queue (Production's own, separate from UAT's), since both
-            // routes can register a new device for the same member.
+            // shared per-member queue, since both routes can register a new device.
             const _verifyLimit = await withProdMemberDeviceLock(memberId, async () => {
               const allActive = await _prodFreshActiveSessions(memberId);
               if (allActive && allActive.length >= 2) return { ok: false };
-              await sbFetch('sessions', { method: 'POST', body: JSON.stringify({ member_id: memberId, device_id: deviceId, device_type: deviceType, device_name: 'Unknown', pin_hash: freshHash, is_active: true, last_active: nowIso, session_token_hash: _passHash, session_token_expires_at: _passExpiresAtIso }) });
+              if (own) {
+                await sbFetch(`sessions?id=eq.${own.id}`, { method: 'PATCH', body: JSON.stringify({ is_active: true, last_active: nowIso, failed_attempts_today: 0, locked_until: null, session_token_hash: _passHash, session_token_expires_at: _passExpiresAtIso }) });
+              } else {
+                await sbFetch('sessions', { method: 'POST', body: JSON.stringify({ member_id: memberId, device_id: deviceId, device_type: deviceType, device_name: 'Unknown', is_active: true, last_active: nowIso, session_token_hash: _passHash, session_token_expires_at: _passExpiresAtIso }) });
+              }
               // Defensive recheck — same race guard as /setup-pin above.
               const recheck = await _prodFreshActiveSessions(memberId);
               if (recheck && recheck.length > 2) {
@@ -8382,9 +8345,9 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
               return { ok: true };
             });
             if (!_verifyLimit.ok) { res.end(JSON.stringify({ success: false, limitReached: true })); return; }
-          } else {
-            await sbFetch(`sessions?id=eq.${own.id}`, { method: 'PATCH', body: JSON.stringify({ pin_hash: freshHash, is_active: true, last_active: nowIso, failed_attempts_today: 0, locked_until: null, session_token_hash: _passHash, session_token_expires_at: _passExpiresAtIso }) });
           }
+          // Best-effort login-history record — same as /setup-pin above.
+          sbFetch('audit_log', { method: 'POST', body: JSON.stringify({ event_type: 'login_success', member_id: memberId, device_id: deviceId, device_type: deviceType, event_data: { tier: member.tier } }) }).catch(() => {});
           const _verifyToken = _issueProdMemberToken(memberId, deviceId, member.tier, member.is_admin, member.free_access, _passToken, _passExpiresAtMs);
           _prodActivity.savePass(_verifyToken, memberId, deviceId, PROD_MEMBER_TOKEN_TTL_MS).catch(e => console.error('[prod-activity] savePass', e.message));
           res.end(JSON.stringify({ success: true, sessionToken: _verifyToken })); return;
