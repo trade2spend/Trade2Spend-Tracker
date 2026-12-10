@@ -2800,6 +2800,11 @@ async function resetMemberPin(memberId){
   const label = m ? (m.name||m.mobile) : 'this member';
   if(!confirm(`Reset PIN for ${label}?\n\nThey will be asked to set a new PIN on next login.`)) return;
   try {
+    // checkpoint piece1_pin_storage_migration (2026-12-09, decision B) — the real PIN now
+    // lives on members.pin_hash, not sessions.pin_hash, so clearing only the session rows
+    // used to leave the old PIN still working. Null the real PIN too, same as handlePinReset()
+    // already does, so this stays the genuine, harder full reset Tushar decided to keep.
+    await sbPatch(`members?id=eq.${memberId}`, { pin_hash: null });
     await sbProxy(`sessions?member_id=eq.${memberId}`, 'DELETE');
     showToast(`✓ PIN reset for ${label}`);
   } catch(e){ alert('Failed: '+e.message); }
