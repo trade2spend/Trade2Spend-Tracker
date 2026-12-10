@@ -8429,6 +8429,19 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
           res.end(text || '[]');
         }
 
+        // checkpoint piece2_manage_devices (2026-12-10) — lets a member list their own
+        // active devices for the new "Manage Devices" card. Rebuild-and-match discipline
+        // identical to every other branch in this route: the only path ever forwarded is
+        // this exact one, with member_id always from the token, never client-claimed.
+        if (table === 'sessions' && m === 'GET') {
+          const entry = await _validateProdMemberToken(token);
+          if (!entry) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Unauthorized' })); return; }
+          const expectedListPath = `sessions?member_id=eq.${entry.memberId}&is_active=eq.true&select=id,device_id,device_type,last_active&order=last_active.desc`;
+          if (path !== expectedListPath) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return; }
+          await _memberSbForward(path, 'GET', null);
+          return;
+        }
+
         if (table === 'sessions' && m === 'PATCH') {
           const entry = await _validateProdMemberToken(token);
           if (!entry) { res.writeHead(401, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Unauthorized' })); return; }
@@ -8445,13 +8458,37 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
           try { parsedBody = JSON.parse(reqBody || '{}'); } catch { parsedBody = null; }
           const isHeartbeat = parsedBody && Object.keys(parsedBody).length === 1 && 'last_active' in parsedBody;
           const isSelfLogout = reqBody === JSON.stringify({ is_active: false });
-          if (path !== expectedPath || !(isHeartbeat || isSelfLogout)) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return; }
+
+          // checkpoint piece2_manage_devices (2026-12-10) — a SEPARATE shape: removing a
+          // DIFFERENT device (not necessarily the caller's own — that's the whole point).
+          // Ported from UAT's "remove_device" candidate (_UAT_MEMBER_AUTH_RULES.sessions.PATCH
+          // / _uatmBuildWriteBody), matched exactly, including NOT forbidding the target
+          // device_id from equalling the caller's own — UAT's own tested design doesn't
+          // restrict that either; the member app's own screen just never offers the button
+          // for that case (Tushar's explicit decision, 2026-12-10: match UAT exactly here).
+          // member_id in the query is always the token's own; Supabase's own filter still
+          // enforces it too, so a crafted id/device_id that isn't genuinely this member's
+          // simply matches zero rows. The body is checked for the right KEYS only — the
+          // real locked_until value is always regenerated here, fresh, 30 minutes from now,
+          // never the client's claimed value (a client could otherwise claim a past
+          // timestamp or null and defeat the lockout entirely — Codex-confirmed, checkpoint
+          // piece2_manage_devices pre-review).
+          const _rmMatch = /^sessions\?id=eq\.([0-9a-f-]{36})&member_id=eq\.([0-9a-f-]{36})&device_id=eq\.(dev_[0-9a-f]{24})$/i.exec(path);
+          const _rmBodyOk = !!parsedBody && Object.keys(parsedBody).length === 3
+            && parsedBody.is_active === false && parsedBody.failed_attempts_today === 0 && ('locked_until' in parsedBody);
+          const isRemoveDevice = !!(_rmMatch && _rmMatch[2] === entry.memberId && _rmBodyOk);
+
+          if (path !== expectedPath && !isRemoveDevice) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return; }
+          if (path === expectedPath && !(isHeartbeat || isSelfLogout)) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return; }
           if (isHeartbeat) { await _memberSbForward(path, 'PATCH', reqBody); return; }
-          // isSelfLogout — inlined (not through _memberSbForward, which other callers share)
-          // so the confirmed updated row can be checked before revoking — same "only revoke what
-          // Supabase's own response confirms changed" discipline every Gap 1 hook already uses,
-          // never on sbRes.ok alone or a client claim.
-          const sbRes = await fetch(`${SB_URL}/rest/v1/${path}`, { method: 'PATCH', headers: _fwdHeadersMemberSb, body: reqBody });
+          // isSelfLogout or isRemoveDevice — inlined (not through _memberSbForward, which
+          // other callers share) so the confirmed updated row can be checked before
+          // revoking — same "only revoke what Supabase's own response confirms changed"
+          // discipline every Gap 1 hook already uses, never on sbRes.ok alone or a client claim.
+          const _finalBody = isRemoveDevice
+            ? JSON.stringify({ is_active: false, locked_until: new Date(Date.now() + 30 * 60000).toISOString(), failed_attempts_today: 0 })
+            : reqBody;
+          const sbRes = await fetch(`${SB_URL}/rest/v1/${path}`, { method: 'PATCH', headers: _fwdHeadersMemberSb, body: _finalBody });
           const text = await sbRes.text();
           if (sbRes.ok) {
             try {
