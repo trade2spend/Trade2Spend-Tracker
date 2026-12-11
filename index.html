@@ -923,6 +923,7 @@
     async function toggleLike(postId, btnEl) {
         _userInteracted.add(postId);
         const wasLiked = _myLikes.has(postId);
+        _trackEvent(wasLiked ? 'unlike_post' : 'like_post', { post_id: postId }); // checkpoint piece3_activity_tracking — always fires, regardless of save below
         if (wasLiked) { _myLikes.delete(postId); _likeCounts[postId] = Math.max(0, (_likeCounts[postId]||1) - 1); }
         else          { _myLikes.add(postId);    _likeCounts[postId] = (_likeCounts[postId]||0) + 1; }
         if (btnEl) _applyLikeState(btnEl, postId);
@@ -1023,7 +1024,124 @@
         }
     }
 
+    // ── ACTIVITY TRACKING (checkpoint piece3_activity_tracking, 2026-12-11) ─────────────────────
+    // Ported from UAT's already-built, owner-approved instrumentation (uat.html, activity_stage2/3).
+    // Sends ONLY to /prod-track-event; recording itself stays off server-side until Tushar enables
+    // it (see server.js's trackingEnabled()) — this queue/sender runs regardless, same as UAT, but
+    // every event is simply discarded server-side (recorded:0) while off. Real actions are sent at
+    // once; time/open/close records are batched. Unsent records are kept (max 100) and retried.
+    // Dropped from UAT's full action list for this piece (see the plan): notifications_on (no
+    // notification feature exists yet on Production) and request_access_open/request_submitted
+    // (would require touching login.html, out of scope — see §3d of the plan).
+    const _ACT_VM = 'https://api.trade2spend.com';
+    const _ACT_QKEY = 't2s_act_queue';
+    const _ACT_BATCHED = new Set(['tab_time', 'session_start', 'session_end']);
+    let _analyticsQueue = [];
+    try { const q = JSON.parse(localStorage.getItem(_ACT_QKEY) || '[]'); if (Array.isArray(q)) _analyticsQueue = q.slice(-100); } catch(e) {}
+    let _tabStartTime = Date.now();
+    let _currentTab = (localStorage.getItem('t2s_last_tab') || 'markets');
+    let _actFlushing = false;
+    function _actSaveQueue() { try { localStorage.setItem(_ACT_QKEY, JSON.stringify(_analyticsQueue.slice(-100))); } catch(e) {} }
+    function _actWho() {
+        const isMember = localStorage.getItem('t2s_mode') !== 'free' && !!localStorage.getItem('t2s_member_id') && !!localStorage.getItem('t2s_member_token');
+        return isMember ? 'm:' + localStorage.getItem('t2s_member_id') : 'd:' + (localStorage.getItem('t2s_device_id') || 'web');
+    }
+    function _trackEvent(type, data = {}) {
+        let action = type, d = Object.assign({}, data);
+        if (type === 'tab_view') action = 'tab_time';
+        if (type === 'session_end' && d.last_tab) { d.tab = d.last_tab; delete d.last_tab; }
+        if (!action) return;
+        _analyticsQueue.push({ action, data: d, who: _actWho() }); // who: never sent under another identity
+        if (_analyticsQueue.length > 100) _analyticsQueue.splice(0, _analyticsQueue.length - 100);
+        _actSaveQueue();
+        if (!_ACT_BATCHED.has(action)) _flushAnalytics().catch(() => {});
+    }
+    function _trackTabView(tabId) {
+        if (_currentTab && _tabStartTime) {
+            _trackEvent('tab_view', { tab: _currentTab, duration_sec: Math.round((Date.now() - _tabStartTime) / 1000) });
+        }
+        _currentTab = tabId;
+        _tabStartTime = Date.now();
+    }
+    async function _flushAnalytics() {
+        if (_actFlushing || _analyticsQueue.length === 0) return;
+        _actFlushing = true;
+        const who = _actWho();
+        _analyticsQueue = _analyticsQueue.filter(e => e.who === who);
+        if (!_analyticsQueue.length) { _actSaveQueue(); _actFlushing = false; return; }
+        const events = _analyticsQueue.slice(0, 20);
+        const token = localStorage.getItem('t2s_member_token');
+        const isMember = who.startsWith('m:');
+        const body = { events: events.map(e => ({ action: e.action, data: e.data })), device_type: /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent) ? 'mobile' : 'desktop' };
+        if (isMember) body.token = token; else body.device_id = localStorage.getItem('t2s_device_id') || 'web';
+        try {
+            const r = await fetch(`${_ACT_VM}/prod-track-event`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive: true });
+            if (r.ok || r.status === 400) {
+                _analyticsQueue.splice(0, events.length);
+            } else if (r.status === 401) {
+                _analyticsQueue = _analyticsQueue.filter(e => !_ACT_BATCHED.has(e.action));
+            } // 429 / 5xx: keep, retry later
+        } catch(e) { /* offline: keep, retry later */ }
+        _actSaveQueue();
+        _actFlushing = false;
+        if (_analyticsQueue.length && events.length === 20) setTimeout(() => _flushAnalytics().catch(() => {}), 1000);
+    }
+    setInterval(() => _flushAnalytics().catch(() => {}), 5 * 60 * 1000);
+    let _actHidden = false;
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+            if (_actHidden) return;
+            _actHidden = true;
+            if (_currentTab) {
+                _trackEvent('tab_view', { tab: _currentTab, duration_sec: Math.round((Date.now() - _tabStartTime) / 1000) });
+                _trackEvent('session_end', { last_tab: _currentTab });
+            }
+            _tabStartTime = Date.now();
+            _flushAnalytics().catch(() => {});
+        } else if (_actHidden) {
+            _actHidden = false;
+            _tabStartTime = Date.now();
+            _trackEvent('session_start', { mode: localStorage.getItem('t2s_mode'), tab: _currentTab || 'markets' });
+        }
+    });
+    // Real taps only (isTrusted): tab switches, refresh, Telegram links, opening a trade or
+    // follow-ups. Programmatic tab changes (app restoring the last tab etc.) are not counted.
+    document.addEventListener('click', function(ev) {
+        if (!ev.isTrusted) return;
+        const t = ev.target;
+        if (!t || !t.closest) return;
+        let el;
+        if ((el = t.closest('.tabs .tab'))) {
+            const m = (el.getAttribute('onclick') || '').match(/switchTab\('([a-z_]+)'/);
+            if (m && !el.classList.contains('active')) _trackEvent('tab_switch', { tab: m[1] });
+        } else if (t.closest('#refresh-btn')) {
+            _trackEvent('refresh_tap', {});
+        } else if (t.closest('#live-ticker-wrap')) {
+            _trackEvent('telegram_click', { cta: 'ticker' });
+        } else if ((el = t.closest('a[href*="t.me/"]'))) {
+            const where = el.closest('#premiumPopup') ? 'popup_' : '';
+            const kind = el.classList.contains('btn-primary') ? 'join_premium' : el.classList.contains('btn-secondary') ? 'free_channel' : 'link';
+            _trackEvent('telegram_click', { cta: where + kind });
+        } else if ((el = t.closest('.mqp-card[onclick*="_mqpNavTrade"]'))) {
+            const pid = el.getAttribute('data-post-id') || '';
+            _trackEvent('open_trade', /^[0-9a-f-]{36}$/i.test(pid) ? { post_id: pid, source: 'markets' } : { source: 'markets' });
+        } else if (t.closest('[onclick*="goToSpecificTrade"]')) {
+            _trackEvent('open_trade', { source: 'link' });
+        } else if ((el = t.closest('[onclick*="toggleReplies"]'))) {
+            _trackEvent('open_followups', {});
+        }
+    }, true);
+    // Limited (free) users: "app is open" signal for the Online count only, no identity sent.
+    function _visitorPing() {
+        if (localStorage.getItem('t2s_mode') !== 'free' || document.visibilityState !== 'visible') return;
+        fetch(`${_ACT_VM}/prod-visitor-ping`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ device_id: localStorage.getItem('t2s_device_id') || 'web' }) }).catch(() => {});
+    }
+    _visitorPing();
+    setInterval(_visitorPing, 5 * 60 * 1000);
+    _trackEvent('session_start', { mode: localStorage.getItem('t2s_mode'), tab: _currentTab });
+
     function switchTab(tabId, el) {
+        _trackTabView(tabId); // checkpoint piece3_activity_tracking — record duration on previous tab, start timer for new tab
         document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
         document.querySelectorAll('.content-section').forEach(c => c.classList.remove('active'));
         el.classList.add('active');
@@ -1070,7 +1188,7 @@
         if (tabEl) switchTab('trades', tabEl);
     }
 
-    function showPopup() { document.getElementById('premiumPopup').style.display = 'flex'; }
+    function showPopup() { document.getElementById('premiumPopup').style.display = 'flex'; _trackEvent('premium_popup_open', {}); } // checkpoint piece3_activity_tracking
     function closePopup() { document.getElementById('premiumPopup').style.display = 'none'; }
     function closePopupBg(e) { if(e.target.id === 'premiumPopup') closePopup(); }
 
@@ -2548,14 +2666,20 @@
             trigger: function(customTitle, customText) {
                 var payload = this.getPayload(customTitle, customText);
                 if (payload.url.includes('github.io') || payload.url !== CANONICAL_URL) payload.url = CANONICAL_URL;
+                // checkpoint piece3_activity_tracking — ported from UAT's own later patch to this
+                // same function (activity_stage2): now returns a promise, true only if the share
+                // sheet completed or the link was actually copied, so callers can track a real
+                // share/copy rather than just the attempt. Nothing else about this function changed.
                 if (navigator.share) {
-                    navigator.share(payload).catch(function() {});
+                    return navigator.share(payload).then(function() { return true; }).catch(function() { return false; });
                 } else if (navigator.clipboard) {
-                    navigator.clipboard.writeText(CANONICAL_URL).then(function() {
+                    return navigator.clipboard.writeText(CANONICAL_URL).then(function() {
                         if (typeof _bellToast === 'function') _bellToast('🔗 Link copied to clipboard!');
-                    }).catch(function() {});
+                        return true;
+                    }).catch(function() { return false; });
                 } else {
                     window.prompt('Copy link:', CANONICAL_URL);
+                    return Promise.resolve(false);
                 }
             }
         });
@@ -2565,7 +2689,8 @@
         const card = document.getElementById('ucard-' + postId);
         const content = card ? (card.dataset.content || '') : '';
         const text = `${content.substring(0, 120)}...\n\nMore updates: https://app.trade2spend.com`;
-        window.T2S_ShareGuard.trigger('Trade2Spend Update', text);
+        const _done = await window.T2S_ShareGuard.trigger('Trade2Spend Update', text);
+        if (_done) _trackEvent('share_post', /^[0-9a-f-]{36}$/i.test(String(postId)) ? { post_id: String(postId) } : {}); // checkpoint piece3_activity_tracking
     }
 
     async function deletePost(postId) {
@@ -5681,10 +5806,10 @@ async function triggerA2HS() {
 }
 document.addEventListener('DOMContentLoaded', function() { checkDisclaimer(); initA2HS(); });
 function _shareApp() {
-  window.T2S_ShareGuard.trigger(
+  Promise.resolve(window.T2S_ShareGuard.trigger(
     'Trade2Spend — Live Trade Alerts & Market Updates',
     'Get live NSE trade alerts and market updates from Trade2Spend!'
-  );
+  )).then(function(done) { if (done && typeof _trackEvent === 'function') _trackEvent('share_app', {}); }).catch(function() {}); // checkpoint piece3_activity_tracking
 }
 
     /* ── ALERT NOTIFICATION SYSTEM ─────────────────────────────────────────── */
