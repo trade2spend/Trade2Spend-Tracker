@@ -1595,12 +1595,15 @@ html,body{background:var(--bg);color:var(--text);font-family:'Space Grotesk',san
     </div>
   </div>
 
-  <!-- ACTIVITY (placeholder — full analytics screen is a later stage) -->
+  <!-- ACTIVITY (checkpoint piece3_activity_tracking, 2026-12-11 — ported from UAT's activity_stage4
+       screen, admin_uat.html. Tracking + removal enforcement stay off on Production; this screen
+       only reads and displays whatever the on/off switch allows — see server.js's trackingEnabled().
+       The "Block 24h" action on unusual-activity rows is deliberately NOT ported: Production has no
+       blockDevice24h() yet (the 24h activity-abuse device block is its own already-flagged later
+       stage, per this file's own pre-existing Devices-tab comment) — porting it would mean building
+       a new enforcement mechanism, not a straight port. -->
   <div id="fa-panel-activity" style="display:none;">
-    <div class="card">
-      <div class="card-title"><span class="card-title-dot"></span>Activity</div>
-      <div style="font-size:13px;color:var(--muted);text-align:center;padding:20px 0;">Coming in a later stage.</div>
-    </div>
+    <div id="act-root"></div>
   </div>
 
   <!-- DEVICES (request-abuse blocking only — the 24h activity-abuse block is a later stage) -->
@@ -1952,7 +1955,310 @@ function showFaSubTab(tab) {
   });
   if (tab === 'requests') { loadAccessRequests(_faReqFilter); loadFreeAccessToggle(); loadPinUnlockRequests(); }
   if (tab === 'members') loadMembers();
+  if (tab === 'activity') _actLoad(); // checkpoint piece3_activity_tracking
   if (tab === 'devices') loadBlockedDevices();
+}
+
+// ── ACTIVITY SCREEN (checkpoint piece3_activity_tracking, 2026-12-11) ───────────────────────
+// Ported from UAT's already-built, owner-approved activity_stage4 screen (admin_uat.html).
+// Every number comes from ONE read-only DB function (rpc/activity_overview); tapping a number
+// opens the list behind it (rpc/activity_list, max 200). Both already exist on Production's DB
+// (2026-12-02 migration) and go through the existing sbPost()/sbProxy() admin door, same as
+// every other admin call in this file. Inactivity is counted in FULL MARKET DAYS (weekends and
+// NSE holidays skipped, start day never counted), the same way the (currently held-off) removal
+// check would count it. All member text is escaped with _actEsc (quotes too); only checked ids
+// go into onclick. Deliberately NOT ported from UAT: the "Block 24h" action on unusual-activity
+// rows — Production has no blockDevice24h() yet (a separately flagged later stage), so canBlock
+// always stays false here and no Block button is ever rendered.
+let _actDays = 7, _actGen = 0, _actListGen = 0, _actData = null;
+const _ACT_DEV_OK = /^[A-Za-z0-9_-]{1,100}$/;
+const _ACT_KEY_OK = /^[A-Za-z0-9_:-]{1,100}$/;
+const _ACT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// For text placed inside an onclick '...' argument: HTML escaping is not enough there, so drop quotes etc.
+function _actJs(s) { return String(s == null ? '' : s).replace(/['"\\<>&`]/g, ''); }
+function _actEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'); }
+const _ACT_CTA = {
+    'telegram_click:join_premium': 'Join Premium (Telegram)', 'telegram_click:popup_join_premium': 'Join Premium (popup)',
+    'telegram_click:free_channel': 'Free channel', 'telegram_click:popup_free_channel': 'Free channel (popup)',
+    'telegram_click:ticker': 'Live ticker', 'telegram_click:link': 'Other Telegram link', 'telegram_click:popup_link': 'Other Telegram link (popup)',
+    premium_popup_open: 'Opened Join Premium', request_access_open: 'Opened Request access', request_submitted: 'Submitted a request',
+    share_app: 'Shared the app', notifications_on: 'Turned on notifications', refresh_tap: 'Tapped refresh',
+    open_trade: 'Opened a trade', open_followups: 'Opened follow-ups'
+};
+function _actCtaLabel(k) { return _ACT_CTA[k] || (String(k).startsWith('telegram_click:') ? 'Telegram: ' + String(k).slice(15) : String(k)); }
+function _actDur(sec) { sec = Number(sec) || 0; const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60); return h ? `${h}h ${m}m` : `${m}m`; }
+function _actAgo(ts) {
+    if (!ts) return '—';
+    const m = Math.floor((Date.now() - new Date(ts).getTime()) / 60000);
+    if (!isFinite(m)) return '—';
+    if (m < 1) return 'just now'; if (m < 60) return m + ' min ago';
+    const h = Math.floor(m / 60); if (h < 24) return h + (h === 1 ? ' hour ago' : ' hours ago');
+    const dd = Math.floor(h / 24); return dd + (dd === 1 ? ' day ago' : ' days ago');
+}
+function _actPeriodText() { return _actDays === 1 ? 'today' : `last ${_actDays} days`; }
+// ⓘ: hover shows the title; tap shows the same text under the label.
+function _actInfo(id, text) {
+    return `<span title="${_actEsc(text)}" onclick="event.stopPropagation();const h=document.getElementById('${id}');if(h)h.style.display=h.style.display==='none'?'block':'none';" style="cursor:pointer;color:var(--muted2);font-size:11px;">ⓘ</span>`;
+}
+function _actHint(id, text) { return `<div id="${id}" style="display:none;font-size:11px;color:var(--muted2);margin:2px 0 6px;">${_actEsc(text)}</div>`; }
+// One number tile. metric/key are fixed names from this file or checked keys; never member text.
+function _actTile(label, value, metric, key, title, color) {
+    const tap = metric ? `onclick="_actOpenList('${metric}',${key ? `'${key}'` : 'null'},'${_actJs(title || label)}')"` : '';
+    return `<div ${tap} style="background:var(--bg3);border-radius:8px;padding:8px 6px;text-align:center;${metric ? 'cursor:pointer;' : ''}">
+        <div style="font-size:18px;font-weight:800;color:${color || 'var(--text)'};">${_actEsc(value)}</div>
+        <div style="font-size:10px;color:var(--muted2);line-height:1.3;">${_actEsc(label)}</div></div>`;
+}
+function _actSection(id, title, hint, body) {
+    return `<div class="card" style="margin-bottom:10px;">
+        <div class="card-title"><span class="card-title-dot"></span>${_actEsc(title)} ${_actInfo('act-h-' + id, hint)}</div>
+        ${_actHint('act-h-' + id, hint)}${body}</div>`;
+}
+const _actGrid = (cols, inner) => `<div style="display:grid;grid-template-columns:repeat(${cols},1fr);gap:6px;">${inner}</div>`;
+
+function _actSetDays(d) { if ([1, 7, 15].includes(d)) { _actCloseList(); _actDays = d; _actLoad(); } }
+async function _actLoad() {
+    const root = document.getElementById('act-root');
+    if (!root) return;
+    const gen = ++_actGen;
+    const chip = d => `<button onclick="_actSetDays(${d})" style="font-size:11px;font-weight:700;padding:6px 10px;border-radius:8px;border:none;cursor:pointer;font-family:'Space Grotesk',sans-serif;background:${_actDays === d ? 'var(--gold)' : 'var(--bg3)'};color:${_actDays === d ? '#fff' : 'var(--text)'};">${d === 1 ? 'Today' : d + ' days'}</button>`;
+    const head = `<div style="display:flex;gap:6px;align-items:center;margin-bottom:10px;">${chip(1)}${chip(7)}${chip(15)}
+        ${_actInfo('act-h-period', 'Period: the time window for actions, likes, shares, time spent, busiest hours, devices, journey and unusual activity. Online now, inactive lists, posts and storage are always as of now. Detail is kept 15 days.')}</div>
+        ${_actHint('act-h-period', 'Period: the time window for actions, likes, shares, time spent, busiest hours, devices, journey and unusual activity. Online now, inactive lists, posts and storage are always as of now. Detail is kept 15 days.')}`;
+    root.innerHTML = head + '<div style="color:var(--muted2);font-size:12px;padding:8px 0;">Loading…</div>';
+    let d;
+    try { d = await sbPost('rpc/activity_overview', { p_days: _actDays }); }
+    catch (e) { if (gen === _actGen) root.innerHTML = head + `<div style="color:#dc2626;font-size:12px;">Could not load activity: ${_actEsc(e.message)}</div>`; return; }
+    if (gen !== _actGen) return; // a newer load started
+    if (!d || typeof d !== 'object' || d.error) { root.innerHTML = head + `<div style="color:#dc2626;font-size:12px;">Could not load activity${d && d.error ? ': ' + _actEsc(d.error) : ''}</div>`; return; }
+    _actData = d;
+    const n = v => Number(v) || 0, P = _actPeriodText();
+    const ina = d.inactive || {}, time = d.time || {}, jr = d.journey || {}, rt = d.retention || {}, st = d.storage || {};
+    let html = head;
+    if (d.tracking_since) html += `<div style="font-size:11px;color:var(--muted2);margin-bottom:8px;">Activity recorded since ${_actEsc(new Date(d.tracking_since).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }))}.</div>`;
+    // Right now
+    html += _actSection('now', '🟢 Right now', `Members with the app open now (signal in the last ${n(d.online_minutes)} minutes), and limited-access visitors with the app open.`,
+        _actGrid(2, _actTile('Members online', n(d.online_members), 'online_members', null, 'Members online now', '#059669')
+                  + _actTile('Visitors online', n(d.online_visitors), 'online_visitors', null, 'Limited-access visitors online now')));
+    // Inactive (market days)
+    html += _actSection('inactive', '😴 Inactive (market days)', `Members who have access (paid + approved). Full market days since their last real action — the same counting as removal: the start day never counts, weekends and NSE holidays are skipped. Notice at ${n(d.notice_days)}, removal at ${n(d.remove_days)} (approved members only; paid are never removed).`,
+        _actGrid(3, _actTile('Active (today or last market day)', n(ina.active), 'inactive_active', null, 'Active today or last market day', '#059669')
+                  + _actTile('Inactive 1 market day', n(ina.d1), 'inactive_1', null, 'Inactive 1 market day')
+                  + _actTile('Inactive 2 market days', n(ina.d2), 'inactive_2', null, 'Inactive 2 market days', '#d97706')
+                  + _actTile('Inactive 3+ market days (warned)', n(ina.d3plus), 'inactive_3plus', null, 'Inactive 3+ market days (warned in app)', '#dc2626')
+                  + _actTile('No real action yet', n(ina.none), 'inactive_none', null, 'No real action since tracking began')
+                  + _actTile('Removed (' + P + ')', n(d.removed), 'removed', null, 'Removed for inactivity (' + P + ')', '#dc2626')));
+    // Actions
+    const cta = d.cta || {};
+    const ctaKeys = Object.keys(cta).filter(k => _ACT_KEY_OK.test(k)).sort((a, b) => n(cta[b]) - n(cta[a]));
+    const ctaRows = ctaKeys.length ? ctaKeys.map(k => `<div onclick="_actOpenList('cta','${k}','${_actJs(_actCtaLabel(k))}')" style="display:flex;justify-content:space-between;padding:6px 2px;border-bottom:1px solid var(--border2);cursor:pointer;font-size:12px;"><span>${_actEsc(_actCtaLabel(k))}</span><b>${n(cta[k])}</b></div>`).join('')
+        : `<div style="font-size:12px;color:var(--muted2);">No button taps ${P}.</div>`;
+    html += _actSection('actions', '👆 Actions (' + P + ')', 'Likes = likes given in the period (current, after any unlike). Shares = post + app shares. Premium interest = people who opened Join Premium or tapped the premium Telegram link. Button taps below: tap a row for who.',
+        _actGrid(3, _actTile('Likes', n(d.likes), 'likes', null, 'Likes (' + P + ')', '#dc2626')
+                  + _actTile('Shares', n(d.shares), 'shares', null, 'Shares (' + P + ')', '#2563eb')
+                  + _actTile('Premium interest', n(d.premium), 'premium', null, 'Premium interest (' + P + ')', 'var(--gold)'))
+        + `<div style="font-size:11px;font-weight:700;margin:10px 0 2px;">Button taps</div>${ctaRows}`);
+    // Usage
+    const tabs = time.by_tab || {}, tabKeys = Object.keys(tabs).filter(k => /^[a-z_]{1,30}$/.test(k)).sort((a, b) => n(tabs[b]) - n(tabs[a]));
+    const hours = Array.isArray(d.hours) ? d.hours.map(n) : [], hmax = Math.max(1, ...hours);
+    const bars = hours.length === 24 ? `<div style="display:flex;align-items:flex-end;gap:2px;height:60px;margin-top:4px;">${hours.map((c, h) =>
+        `<div title="${h}:00–${h}:59 IST · ${c} actions" onclick="_actOpenList('hour','${h}','Active ${h}:00–${h}:59 IST')" style="flex:1;cursor:pointer;background:${c ? 'var(--gold)' : 'var(--bg3)'};height:${Math.max(3, Math.round(c / hmax * 60))}px;border-radius:2px;"></div>`).join('')}</div>
+        <div style="display:flex;justify-content:space-between;font-size:9px;color:var(--muted2);"><span>0h</span><span>6h</span><span>12h</span><span>18h</span><span>23h</span></div>` : '';
+    const dev = d.devices || {};
+    html += _actSection('usage', '⏱️ Usage (' + P + ')', 'Time spent = time on each tab (approx.; the last tab is lost if the app is killed). Busiest hours = real actions by hour, IST; tap a bar for who. Devices = people per device type.',
+        `<div onclick="_actOpenList('time',null,'Time spent (${P})')" style="cursor:pointer;font-size:12px;margin-bottom:4px;">Total time: <b>${_actDur(time.total_sec)}</b></div>`
+        + (tabKeys.length ? tabKeys.map(k => `<div onclick="_actOpenList('time','${k}','Time on ${k}')" style="display:flex;justify-content:space-between;font-size:12px;padding:3px 2px;cursor:pointer;"><span>${_actEsc(k)}</span><span>${_actDur(tabs[k])}</span></div>`).join('') : '')
+        + `<div style="font-size:11px;font-weight:700;margin:10px 0 0;">Busiest hours</div>${bars}`
+        + `<div style="font-size:11px;font-weight:700;margin:10px 0 4px;">Devices</div>`
+        + _actGrid(3, _actTile('📱 Phone', n(dev.mobile), 'device', 'mobile', 'Phone users (' + P + ')')
+                    + _actTile('💻 Computer', n(dev.desktop), 'device', 'desktop', 'Computer users (' + P + ')')
+                    + _actTile('Unknown', n(dev.unknown), 'device', 'unknown', 'Unknown device (' + P + ')')));
+    // Journey + retention
+    html += _actSection('journey', '🧭 Journey (' + P + ')', 'People who applied in the period: how many were approved, then logged in, then did a real action. Retention: members approved in the period — how many still have access, and how many did a real action in the last 7 days.',
+        _actGrid(4, _actTile('Applied', n(jr.applied), 'journey_applied', null, 'Applied (' + P + ')')
+                  + _actTile('Approved', n(jr.approved), 'journey_approved', null, 'Applied + approved')
+                  + _actTile('Logged in', n(jr.logged_in), 'journey_logged_in', null, 'Approved + logged in')
+                  + _actTile('Real action', n(jr.acted), 'journey_acted', null, 'Logged in + real action', '#059669'))
+        + `<div style="font-size:11px;font-weight:700;margin:10px 0 4px;">Retention</div>`
+        + _actGrid(3, _actTile('Approved', n(rt.approved), 'retention_approved', null, 'Approved (' + P + ')')
+                    + _actTile('Still have access', n(rt.with_access))
+                    + _actTile('Active last 7 days', n(rt.active_7d), 'retention_active', null, 'Approved and active in last 7 days', '#059669')));
+    // Posts
+    const posts = Array.isArray(d.posts) ? d.posts : [];
+    const UU = /^[0-9a-f-]{36}$/i;
+    html += _actSection('posts', '📰 Posts (last 20)', 'Opened = the post stayed on a member\'s screen for 2 seconds (limited users not counted). Likes = current likes. Shares = last 15 days only. Tap a number for who.',
+        posts.length ? posts.filter(p => p && UU.test(String(p.id))).map(p => `<div style="padding:6px 0;border-bottom:1px solid var(--border2);">
+            <div style="font-size:12px;line-height:1.4;">${_actEsc(p.text || '(no text)')}</div>
+            <div style="display:flex;gap:12px;font-size:11px;color:var(--muted2);margin-top:3px;">
+              <span>${p.sent_at ? _actEsc(new Date(p.sent_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })) : ''}${p.audience === 'paid_only' ? ' · paid only' : ''}</span>
+              <span onclick="_actOpenList('post_opened','${p.id}','Opened this post')" style="cursor:pointer;">👁 <b>${n(p.opened)}</b></span>
+              <span onclick="_actOpenList('post_liked','${p.id}','Liked this post')" style="cursor:pointer;">❤️ <b>${n(p.likes)}</b></span>
+              <span onclick="_actOpenList('post_shared','${p.id}','Shared this post')" style="cursor:pointer;">↗ <b>${n(p.shares)}</b></span></div></div>`).join('')
+        : '<div style="font-size:12px;color:var(--muted2);">No posts.</div>');
+    // Health
+    const dbMb = n(st.db_bytes) / 1048576, actMb = n(st.activity_bytes) / 1048576, pct = Math.min(100, Math.round(dbMb / 500 * 100));
+    html += _actSection('health', '🩺 Health', `Unusual = a member or device with more than ${n(d.unusual_limit)} real actions in one hour (${P}); storage = whole database size against the 500 MB free plan (approx.).`,
+        _actGrid(2, _actTile('Unusual activity', n(d.unusual), 'unusual', null, 'Unusual activity (' + P + ')', n(d.unusual) ? '#dc2626' : 'var(--text)')
+                  + _actTile('Storage used', pct + '%', null, null, null, pct > 70 ? '#dc2626' : '#059669'))
+        + `<div style="font-size:11px;color:var(--muted2);margin-top:6px;">~${dbMb.toFixed(1)} MB of 500 MB · activity data ~${actMb.toFixed(1)} MB · ${n(st.detail_rows)} detail rows</div>`);
+    root.innerHTML = html;
+}
+
+// List sheet behind one number.
+function _actListScope(metric) {
+    if (metric === 'post_shared') return 'Last 15 days';
+    if (/^inactive_/.test(metric) || ['online_members', 'online_visitors', 'post_opened', 'post_liked'].includes(metric)) return 'As of now';
+    return _actDays === 1 ? 'Today' : `Last ${_actDays} days`;
+}
+const _ACT_ICON = { online_members: '🟢', online_visitors: '🟢', removed: '🚫', cta: '👆', likes: '❤️', shares: '↗️', premium: '⭐',
+    time: '⏱️', hour: '🕐', device: '📱', post_opened: '👁', post_liked: '❤️', post_shared: '↗️', unusual: '🩺' };
+function _actExplain(metric, key) {
+    const d = _actData || {}, nd = Number(d.notice_days) || 3, rd = Number(d.remove_days) || 5;
+    const days = { inactive_1: 1, inactive_2: 2 }[metric];
+    if (days) return `Members with access who have done no real action for ${days} full market day${days === 1 ? '' : 's'}. Weekends and NSE holidays are not counted. Warning at ${nd} market days, access removed at ${rd} (approved members only; paid members are never removed).`;
+    const M = {
+        online_members: 'Members with the app open right now.',
+        online_visitors: 'Limited-access visitors (no mobile number yet) with the app open right now.',
+        inactive_active: 'Members with access who did a real action today or on the last market day.',
+        inactive_3plus: `Members with access who have done no real action for ${nd} or more full market days. They see a warning in the app; approved members lose access at ${rd}.`,
+        inactive_none: 'Members with access who have not done any real action since activity tracking began.',
+        removed: 'Members whose access was removed for inactivity in this period. ✓ Approve shows only when they have applied again and the request is still waiting.',
+        cta: 'People who tapped this button in this period.',
+        likes: 'People who liked a post in this period (likes they still have).',
+        shares: 'People who shared a post or the app in this period.',
+        premium: 'People who opened Join Premium or tapped the premium Telegram link in this period.',
+        time: key ? `Time people spent on the ${key} tab in this period (approx.).` : 'Time people spent in the app in this period (approx.).',
+        hour: `People who did real actions between ${key}:00 and ${key}:59 (IST) in this period.`,
+        device: 'People who used the app on this kind of device in this period.',
+        journey_applied: 'People who sent an access request in this period.',
+        journey_approved: 'People who applied in this period and were approved.',
+        journey_logged_in: 'People who applied in this period, were approved and then logged in.',
+        journey_acted: 'People who applied in this period, were approved, logged in and did a real action.',
+        retention_approved: 'Members approved in this period.',
+        retention_active: 'Members approved in this period who did a real action in the last 7 days.',
+        post_opened: 'Members who had this post on their screen for at least 2 seconds.',
+        post_liked: 'Members who like this post now.',
+        post_shared: 'People who shared this post (last 15 days).',
+        unusual: `More than ${Number(d.unusual_limit) || 200} real actions in one hour — may be automated.`
+    };
+    return M[metric] || '';
+}
+function _actWhenFull(ts) {
+    const t = new Date(ts); if (!ts || !isFinite(t.getTime())) return '';
+    const date = t.toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true });
+    return `${date} (${_actAgo(ts)})`;
+}
+function _actMobile(m) { const s = String(m || ''); return /^\+91\d{10}$/.test(s) ? `+91 ${s.slice(3, 8)} ${s.slice(8)}` : s; }
+function _actAvatarColor(id) {
+    const c = ['#d97706', '#2563eb', '#059669', '#7c3aed', '#db2777', '#0891b2', '#6b7280']; let h = 0;
+    for (const ch of String(id || '')) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    return c[h % c.length];
+}
+async function _actOpenList(metric, key, title) {
+    if (!/^[a-z0-9_]{2,40}$/.test(String(metric))) return;
+    if (key != null && !_ACT_KEY_OK.test(String(key))) return;
+    const gen = ++_actListGen;
+    let ov = document.getElementById('act-list-ov');
+    if (!ov) {
+        ov = document.createElement('div'); ov.id = 'act-list-ov';
+        ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.45);z-index:900;display:flex;align-items:flex-end;justify-content:center;';
+        ov.onclick = e => { if (e.target === ov) _actCloseList(); };
+        document.body.appendChild(ov);
+    }
+    ov.style.display = 'flex';
+    const scope = _actListScope(metric);
+    const icon = _ACT_ICON[metric] || (/^inactive_/.test(metric) ? '😴' : /^journey_/.test(metric) ? '🧭' : /^retention_/.test(metric) ? '🔁' : '📊');
+    const name = String(title || '').replace(/\s*\((today|last \d+ days)\)\s*$/i, '');
+    const explain = _actExplain(metric, key);
+    const top = `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px;">
+          <div><div style="font-size:16px;font-weight:800;">${_actEsc(icon + ' ' + name)}${explain ? ` <span title="${_actEsc(explain)}" onclick="const e=document.getElementById('act-list-ex');if(e)e.style.display=e.style.display==='none'?'block':'none';" style="display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;border:1.5px solid var(--muted);color:var(--muted);font-size:11px;font-weight:800;cursor:pointer;vertical-align:middle;margin-left:4px;">i</span>` : ''}</div>
+            <div style="font-size:12px;font-weight:600;color:var(--muted);">${_actEsc(scope)}</div></div>
+          <button onclick="_actCloseList()" style="border:none;background:var(--bg3);border-radius:8px;padding:5px 10px;cursor:pointer;">✕</button></div>
+        ${explain ? `<div id="act-list-ex" style="display:none;font-size:12px;color:var(--muted2);margin-top:8px;line-height:1.45;background:var(--bg3);border-radius:8px;padding:8px 10px;">${_actEsc(explain)}</div>` : ''}
+        <div style="height:10px;"></div>`;
+    const box = c => `<div style="background:var(--bg2);width:100%;max-width:480px;max-height:80vh;overflow-y:auto;border-radius:14px 14px 0 0;padding:14px;">${top}${c}</div>`;
+    ov.innerHTML = box('<div style="color:var(--muted2);font-size:13px;padding:10px 0;">Loading…</div>');
+    const body = { p_metric: metric, p_days: _actDays };
+    if (key != null) body.p_key = String(key);
+    let rows;
+    try { rows = await sbPost('rpc/activity_list', body); }
+    catch (e) { if (gen === _actListGen) ov.innerHTML = box(`<div style="color:#dc2626;font-size:13px;">Could not load: ${_actEsc(e.message)}</div>`); return; }
+    if (gen !== _actListGen) return;
+    if (!Array.isArray(rows) || !rows.length) {
+        const when = scope === 'As of now' ? 'right now' : scope === 'Today' ? 'today' : 'in the ' + scope.toLowerCase();
+        ov.innerHTML = box(`<div style="text-align:center;padding:22px 10px;color:var(--muted2);font-size:13px;"><div style="font-size:26px;margin-bottom:6px;">🙂</div>Nobody in this list ${_actEsc(when)}.</div>`);
+        return;
+    }
+    const plural = (v, one, many) => v + ' ' + (String(v) === '1' ? one : many);
+    const UNIT = { likes: ['like', 'likes'], shares: ['share', 'shares'], post_shared: ['share', 'shares'], cta: ['tap', 'taps'],
+        premium: ['time', 'times'], hour: ['action', 'actions'], device: ['action', 'actions'] };
+    const valText = r => {
+        const v = r.value;
+        if (metric === 'retention_active') return '';
+        if (metric === 'removed') return _ACT_UUID.test(String(v || '')) ? 'Applied again' : '';
+        if (/^inactive_/.test(metric)) {
+            if (v == null || v === '') return 'No real action yet';
+            return String(v) === '0' ? 'Active' : 'Inactive ' + plural(v, 'market day', 'market days');
+        }
+        if (v == null || v === '') return '';
+        if (metric === 'time') return _actDur(v);
+        if (metric === 'online_members') return String(v).replace(/mobile/g, '📱 Phone').replace(/desktop/g, '💻 Computer').replace(/unknown/g, 'Device unknown');
+        if (metric === 'unusual') return v + ' actions in 1 hour';
+        const u = UNIT[metric]; return u ? plural(v, u[0], u[1]) : plural(v, 'action', 'actions');
+    };
+    const valColor = /^inactive_(2)$/.test(metric) ? '#d97706' : /^inactive_3plus$|^unusual$/.test(metric) ? '#dc2626' : metric === 'inactive_active' ? '#059669' : 'var(--text)';
+    const WHEN = { online_members: 'Last seen', online_visitors: 'Last seen', removed: 'Removed', likes: 'Last like',
+        retention_approved: 'Approved', post_opened: 'Opened', post_liked: 'Liked', post_shared: 'Last share', unusual: 'Busiest hour' };
+    const whenLabel = /^inactive_|^retention_active$/.test(metric) ? 'Last real action' : /^journey_/.test(metric) ? 'Applied' : (WHEN[metric] || 'Last time');
+    const whenText = r => r.at ? `${whenLabel}: ${_actWhenFull(r.at)}` : (/^inactive_|^retention_active$/.test(metric) ? 'No real action recorded' : '');
+    // checkpoint piece3_activity_tracking — canBlock always false: blockDevice24h() doesn't exist
+    // on Production yet (see the ACTIVITY SCREEN header comment above). UAT's Block button is not
+    // rendered here at all, rather than wired to a function that doesn't exist.
+    let total = '';
+    if (rows.length > 1) {
+        const ppl = rows.length + (rows.length === 200 ? '+' : '') + ' people';
+        const sum = rows.reduce((a, r) => a + (Number(r.value) || 0), 0);
+        const extra = metric === 'time' ? ` · ${_actDur(sum)} in total` : UNIT[metric] ? ` · ${plural(sum, UNIT[metric][0], UNIT[metric][1])} in total` : '';
+        total = `<div style="font-size:12px;font-weight:700;background:var(--bg3);border-radius:8px;padding:6px 10px;margin-bottom:10px;">${_actEsc(ppl + extra)}</div>`;
+    }
+    const cap = rows.length === 200 ? '<div style="font-size:11px;color:var(--muted2);text-align:center;padding:6px 0;">Showing the latest 200</div>' : '';
+    ov.innerHTML = box(total + rows.map(r => {
+        const dev = r.device_id && _ACT_DEV_OK.test(String(r.device_id)) ? String(r.device_id) : '';
+        const isMember = !!r.member_id;
+        const nm = isMember ? (r.name || 'No name') : 'Limited user';
+        const letter = isMember ? (String(nm).trim().charAt(0).toUpperCase() || '?') : '?';
+        const chip = isMember ? (r.tier === 'paid' ? '<span style="display:inline-block;font-size:10px;font-weight:700;border-radius:6px;padding:1px 6px;margin-left:4px;background:#fef3c7;color:#92400e;">PAID</span>' : '')
+                              : '<span style="display:inline-block;font-size:10px;font-weight:700;border-radius:6px;padding:1px 6px;margin-left:4px;background:#e0e7ff;color:#3730a3;">NO NUMBER</span>';
+        const sub = isMember ? _actMobile(r.mobile) : (dev ? 'Device ' + dev.slice(0, 14) + '…' : '');
+        const v = valText(r);
+        const approve = metric === 'removed' && isMember && _ACT_UUID.test(String(r.member_id)) && _ACT_UUID.test(String(r.value || ''))
+            ? `<button onclick="_actApprove('${String(r.value)}','${String(r.member_id)}')" style="margin-top:6px;font-size:11px;font-weight:700;border:none;border-radius:6px;background:#059669;color:#fff;padding:4px 9px;cursor:pointer;">✓ Approve</button>` : '';
+        return `<div style="display:flex;gap:10px;align-items:flex-start;border:1px solid var(--border2);border-radius:12px;padding:10px;margin-bottom:8px;">
+            <div style="flex:0 0 34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:14px;color:#fff;background:${_actAvatarColor(r.member_id || dev)};">${_actEsc(letter)}</div>
+            <div style="flex:1;min-width:0;"><div style="font-size:14px;font-weight:700;overflow-wrap:anywhere;">${_actEsc(nm)}${chip}</div>
+              <div style="font-size:12px;color:var(--muted);">${_actEsc(sub)}</div>
+              ${whenText(r) ? `<div style="font-size:11.5px;color:var(--muted2);margin-top:3px;">${_actEsc(whenText(r))}</div>` : ''}${approve}</div>
+            ${v ? `<div style="flex:0 0 auto;max-width:130px;text-align:right;font-size:13px;font-weight:800;color:${valColor};">${_actEsc(v)}</div>` : ''}</div>`;
+    }).join('') + cap);
+}
+function _actCloseList() { _actListGen++; const ov = document.getElementById('act-list-ov'); if (ov) { ov.style.display = 'none'; ov.innerHTML = ''; } }
+// Approve the NEW request of a member removed for inactivity (re-checked first that the
+// request still belongs to this member and is still pending). Re-uses the existing, already-live
+// actionRequestDirect() — ported as-is from UAT's _actApprove, minus _mgLabel (doesn't exist on
+// Production; falls back to the member id in the confirm text instead).
+async function _actApprove(requestId, memberId) {
+    if (!_ACT_UUID.test(String(requestId)) || !_ACT_UUID.test(String(memberId))) return;
+    _actCloseList();
+    let cur;
+    try { cur = await sbGet(`access_requests?id=eq.${requestId}&select=status,member_id,name`); }
+    catch (e) { showToast('❌ ' + e.message); return; }
+    if (!Array.isArray(cur) || !cur[0] || cur[0].member_id !== memberId) { showToast('❌ Request not found'); return; }
+    if (cur[0].status !== 'pending') { showToast(`⚠️ Already ${cur[0].status} — no action taken`); return; }
+    if (!confirm(`Approve ${String(cur[0].name || memberId).slice(0, 60)}?\n\nThey applied again after being removed. They get access now.`)) return;
+    try { cur = await sbGet(`access_requests?id=eq.${requestId}&select=status,member_id`); }
+    catch (e) { showToast('❌ ' + e.message); return; }
+    if (!Array.isArray(cur) || !cur[0] || cur[0].member_id !== memberId || cur[0].status !== 'pending') { showToast(`⚠️ ${cur && cur[0] ? 'Already ' + cur[0].status : 'Request not found'} — no action taken`); return; }
+    await actionRequestDirect(requestId, memberId, 'approve');
+    _actLoad();
 }
 
 async function sbDelete(path) {
