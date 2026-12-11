@@ -865,6 +865,13 @@ const PROD_SB_RULES = {
   // no extra per-row validator added, same simple table+method model already used for the
   // other 3 admin-only tables above.
   feature_flags:      ['GET', 'PATCH'],
+  // checkpoint piece3_activity_tracking (2026-12-11) — read-only admin Activity dashboard.
+  // Both functions already exist on Production's DB (2026-12-02 migration) and already validate
+  // their own p_days ({1,7,15}) internally, returning an error shape rather than throwing — same
+  // minimal table+method-only model as every other entry here; no extra shape validator added,
+  // consistent with how this allowlist already treats every table except members.
+  'rpc/activity_overview': ['POST'],
+  'rpc/activity_list':     ['POST'],
 };
 // checkpoint uat_door3_posts_admin_sb (2026-11-24) — UAT_SB_RULES removed along with /uat-sb
 // itself; admin_uat.html's posts calls now go through /uat-admin-sb's own rules (_UAT_ADMIN_RULES
@@ -1254,6 +1261,27 @@ function _makeActivity(env) {
     e.count++;
     return e.count <= limit;
   }
+  // checkpoint piece3_activity_tracking (2026-12-11) — Production-only master off-switch
+  // (Tushar's Dec 9 decision: build tracking + the dashboard now, but nothing is actually
+  // recorded until he explicitly says "enable"). UAT has no such flag and keeps working
+  // exactly as before: env.flagTable is only set for the Production wiring below, so
+  // trackingEnabled() short-circuits to always-on for UAT. Does NOT gate savePass()'s own
+  // call to activity_clock_start — that already runs unconditionally on every real login,
+  // independent of this flag, a pre-existing Piece 1/2 fact this flag was never meant to
+  // reach (see the plan's §3a for why, and the resulting dashboard behavior Tushar
+  // explicitly accepted). Fails closed: a read error, or no row at all, is treated as OFF,
+  // not on — recording only ever starts from an explicit, readable 'true'.
+  let trackOn = false, trackOnAt = 0;
+  async function trackingEnabled() {
+    if (!env.flagTable) return true;
+    if (Date.now() - trackOnAt < 5 * 60 * 1000) return trackOn;
+    try {
+      const rows = await env.svc(`${env.flagTable}?key=eq.activity_tracking_enabled&select=value`);
+      trackOn = !!(rows && rows[0] && rows[0].value === 'true');
+    } catch (e) { trackOn = false; }
+    trackOnAt = Date.now();
+    return trackOn;
+  }
   async function getCatalog() {
     if (catalog && Date.now() - catalogAt < 5 * 60 * 1000) return catalog;
     const rows = await env.svc('activity_actions?enabled=eq.true&select=action,is_engagement');
@@ -1350,6 +1378,10 @@ function _makeActivity(env) {
       if (cat.get(e.action)) engaged = true;
     }
     if (!rows.length) return { status: 200, out: { ok: true, recorded: 0 } };
+    // checkpoint piece3_activity_tracking — rate limiting, blocking and catalog filtering above
+    // all still apply while off (no reason to relax abuse protection just because recording is
+    // paused); only the actual write is skipped. Client sees the same 200 either way.
+    if (!(await trackingEnabled())) return { status: 200, out: { ok: true, recorded: 0 } };
     await env.svc('member_activity', { method: 'POST', body: JSON.stringify(rows), headers: { 'Prefer': 'return=minimal' } });
     if (engaged && memberId) {
       const now = new Date().toISOString(); // server time — the browser's clock is never used
@@ -1363,6 +1395,7 @@ function _makeActivity(env) {
     if (!_ACT_DEV_RE.test(deviceId)) return { status: 400, out: { ok: false } };
     if (!rateOk('ping:' + ip, 60)) return { status: 429, out: { ok: false } };
     if (await deviceAppBlocked(deviceId)) return { status: 200, out: { ok: true } };
+    if (!(await trackingEnabled())) return { status: 200, out: { ok: true } };
     await env.svc('visitor_pings', { method: 'POST', body: JSON.stringify({ device_id: deviceId, last_seen: new Date().toISOString() }), headers: { 'Prefer': 'resolution=merge-duplicates,return=minimal' } });
     return { status: 200, out: { ok: true } };
   }
@@ -1531,7 +1564,11 @@ async function sbSvcProd(path, opts = {}) {
 // automatically from the UAT approval — flagged explicitly in this increment's report,
 // not silently activated. The candidate builds it; nothing calls it until deployed.
 const _prodActivity = _makeActivity({ svc: sbSvcProd, memoryPass: _validateProdMemberToken,
-  fetchNse: _fetchNseHolidays, notify: t => { tgSend(t).catch(() => {}); }, label: 'PROD' });
+  fetchNse: _fetchNseHolidays, notify: t => { tgSend(t).catch(() => {}); }, label: 'PROD',
+  // checkpoint piece3_activity_tracking — Production-only master off-switch (see trackingEnabled()
+  // inside _makeActivity). UAT's own wiring above omits this key on purpose, so UAT keeps recording
+  // unconditionally exactly as it always has.
+  flagTable: 'feature_flags' });
 
 // Removes PIN hashes from any reply, at any depth (embedded rows included).
 function _uatRedactHashes(v) {
@@ -8034,6 +8071,17 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
         if (_sbProxyTable(path) === 'sessions' && String(method || 'GET').toUpperCase() === 'DELETE') {
           const _sessDelMatch = /^sessions\?member_id=eq\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(path);
           if (!_sessDelMatch) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return; }
+        }
+        // checkpoint piece3_activity_tracking (2026-12-11, Codex round 1 non-blocking finding,
+        // fixed before implementation) — PROD_SB_RULES' table+method allowlist above never
+        // restricted WHICH row a feature_flags PATCH may target, same table-level-only gap as
+        // audit_log/sessions DELETE just above. The real caller (admin_index.html's "Enable
+        // Requests" toggle, and this piece's own activity on/off toggle) only ever sends
+        // `feature_flags?key=eq.<one specific key>` — same narrowing discipline as the two
+        // blocks above, never a new pattern.
+        if (_sbProxyTable(path) === 'feature_flags' && String(method || 'GET').toUpperCase() === 'PATCH') {
+          const _ffMatch = /^feature_flags\?key=eq\.(free_access_requests_enabled|activity_tracking_enabled)$/.exec(path);
+          if (!_ffMatch) { res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return; }
         }
         const fwdHeaders = { 'apikey': SB_KEY, 'Authorization': `Bearer ${SB_KEY}`, 'Content-Type': 'application/json', 'Prefer': 'return=representation', ...xh };
         const sbRes = await fetch(`${SB_URL}/rest/v1/${_fwdPath}`, { method, headers: fwdHeaders, ...(reqBody ? { body: reqBody } : {}) });
