@@ -143,6 +143,9 @@ const _DISABLE_APPLY_FIX           = !!process.env.DISABLE_APPLY_FIX;
 const _DISABLE_PROMOTE_UAT         = !!process.env.DISABLE_PROMOTE_UAT;
 const _DISABLE_CHART_ANALYSE       = !!process.env.DISABLE_CHART_ANALYSE;
 const _DISABLE_REPORT_ISSUE        = !!process.env.DISABLE_REPORT_ISSUE;
+const _TELEGRAM_INBOUND_LOCKED = true; // checkpoint piece5_telegram_inbound_lockdown (2026-12-12) —
+// blocks every inbound Telegram command/button except Kill Switch and Admin PIN reset.
+// Flip to false and restart to restore everything (nothing below this flag is deleted).
 function _send503(route, res) {
   console.log('disabled route invoked: ' + route);
   res.writeHead(503, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
@@ -4569,6 +4572,14 @@ async function applyBugFix(uuid, cbMsgId) {
 async function handleCallback(cb) {
   const cbId = cb.id, action = cb.data, msgId = cb.message.message_id;
 
+  if (_TELEGRAM_INBOUND_LOCKED && !(
+    action.startsWith('admin_pin_reset_ask_') ||
+    action.startsWith('admin_pin_reset_confirm_') ||
+    action === 'admin_pin_reset_cancel' ||
+    action === 'admin_pin_ignore' ||
+    action === 'confirm_kill'
+  )) { await tgAnswer(cbId, ''); return; }
+
   if (action.startsWith('confirm_') && !action.startsWith('confirm_exit') && action !== 'confirm_live' && action !== 'confirm_kill') {
     const tid = action.slice(8), trade = state.trades[tid];
     if (!trade?.pending) { await tgAnswer(cbId, 'Expired'); return; }
@@ -4811,6 +4822,11 @@ async function handleCallback(cb) {
 // ── MESSAGES ──────────────────────────────────────────────────────────────────
 async function handleMessage(text) {
   const cmd = text.trim().toLowerCase();
+
+  if (_TELEGRAM_INBOUND_LOCKED && !(
+    cmd === '/unlock_admin' || cmd === '/kill' || cmd === '/killswitch'
+  )) { return; }
+
   if (cmd === '/cancel') { state.pendingAction = null; await tgSend('❌ Action cancelled.'); await saveState(); return; }
 
   if (state.pendingAction) {
