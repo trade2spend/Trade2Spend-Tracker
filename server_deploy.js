@@ -8653,6 +8653,19 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
           res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return;
         }
 
+        // checkpoint piece6_request_access_port (2026-12-13) — lets the popup's "Request Free
+        // Access" CTA know whether the admin's own on/off switch (fa-feature-toggle in the
+        // admin app) is currently on, before deciding whether to show the button at all.
+        // Read-only, no member data, no token required — mirrors UAT's own already-tested
+        // _UAT_MEMBER_NOAUTH_RULES.feature_flags.GET exactly. Scoped to this one literal path.
+        if (table === 'feature_flags' && m === 'GET') {
+          if (path !== 'feature_flags?key=eq.free_access_requests_enabled&select=value') {
+            res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return;
+          }
+          await _memberSbForward(path, 'GET', null);
+          return;
+        }
+
         if (table !== 'posts' || m !== 'GET') {
           res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return;
         }
