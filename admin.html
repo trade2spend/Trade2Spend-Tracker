@@ -2656,6 +2656,25 @@ async function memberUnblock(memberId) {
   _mgAfterAccessChange();
 }
 
+// checkpoint piece6_request_access_port (2026-12-13) — ported from UAT's admin_uat.html
+// (memberRemoveAccess, same as the old "Deactivate": removes access only, member can apply
+// again). Softer than Block: only free_access is cleared, free_access_blocked is left alone,
+// so the member isn't locked out — just loses access and can re-apply on their own.
+async function memberRemoveAccess(memberId) {
+  if (!confirm('Remove access for this member?\n\nThey can apply again later.')) return;
+  try {
+    await sbPatch(`members?id=eq.${memberId}`, { free_access: false });
+  } catch (e) { showToast('❌ ' + e.message); closeDetail(); return; }
+  let _rmNote = '';
+  try {
+    const req = await _mgLatestRequest(memberId);
+    if (req && req.status === 'approved') await sbPatch(`access_requests?id=eq.${req.id}`, { status: 'blocked', reviewed_at: new Date().toISOString(), block_reason: 'removed' });
+  } catch (e) { _rmNote = ' (request not updated: ' + e.message + ')'; }
+  showToast('✅ Access removed (can re-apply)' + _rmNote);
+  loadMembers();
+  closeDetail();
+}
+
 // ── MEMBER DETAIL SHEET ──────────────────────────────────────────────────────
 
 function openMemberDetail(memberId) {
@@ -2752,6 +2771,20 @@ function openMemberDetail(memberId) {
           🔑 Reset PIN
         </button>
       </div>
+
+      <!-- checkpoint piece6_request_access_port (2026-12-13) — ported from UAT's admin_uat.html
+           detail-sheet access-action block (Block + Remove access when approved; Unblock alone
+           when blocked). The compact list row's own Block/Unblock button is untouched — this is
+           an additive block in the detail sheet only, matching UAT's placement exactly. -->
+      ${(() => { const _a = _memberAccess(m);
+        if (_a === 'approved') return `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">
+          <button onclick="memberBlock('${esc(m.id)}')" style="padding:10px 4px;border:none;border-radius:10px;font-size:12px;font-weight:700;font-family:'Space Grotesk',sans-serif;cursor:pointer;background:var(--redbg);color:var(--red);">🚫 Block</button>
+          <button onclick="memberRemoveAccess('${esc(m.id)}')" style="padding:10px 4px;border:0.5px solid var(--border2);border-radius:10px;font-size:12px;font-weight:700;font-family:'Space Grotesk',sans-serif;cursor:pointer;background:var(--bg3);color:var(--text);">Remove access</button>
+        </div>`;
+        if (_a === 'blocked') return `<div style="margin-bottom:10px;">
+          <button onclick="memberUnblock('${esc(m.id)}')" style="width:100%;padding:10px 4px;border:none;border-radius:10px;font-size:12px;font-weight:700;font-family:'Space Grotesk',sans-serif;cursor:pointer;background:var(--greenbg);color:var(--green);">✓ Unblock — restore access</button>
+        </div>`;
+        return ''; })()}
 
       <!-- checkpoint member_devices_section (2026-12-06) — shown only after the device read
            decides it's useful (see _mdLoadDevices's showBtn helper), ported from UAT. -->
