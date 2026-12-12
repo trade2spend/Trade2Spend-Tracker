@@ -800,14 +800,102 @@
         <h3 class="popup-title">Premium Members Only</h3>
         <p class="popup-text">Get real-time trade entries, exact stop loss levels, targets, and detailed analysis — exclusively for premium members.</p>
         <a href="https://t.me/tusharview" class="btn-primary">Join Premium → Message @tusharview</a>
-        <!-- checkpoint stage1_core_request_port (2026-12-05) — points at login.html, which
-             now handles the apply-for-free-access flow itself (any mobile number it doesn't
-             recognize leads there automatically); kept as a plain link rather than duplicating
-             the apply screen's logic/markup here. -->
-        <a href="login.html" class="btn-secondary">🎁 Request Free Access</a>
         <a href="https://t.me/trade2spend" class="btn-secondary">Join Free Channel</a>
+        <!-- checkpoint piece6_request_access_port (2026-12-13) — replaces the old static
+             "Request Free Access" link to login.html (checkpoint stage1_core_request_port,
+             2026-12-05). That link never checked the admin's free_access_requests_enabled
+             switch and always sent the member away from the app. This div is filled in-app by
+             _populateFreeAccessCTA(), ported from UAT, showing the right message/button for
+             every state and respecting the on/off switch. login.html's own separate apply
+             form is untouched — only this one shortcut link is replaced. -->
+        <div id="popup-free-access-cta" style="margin-top:14px;width:100%;"></div>
         <p style="font-size: 0.7rem; color: #a8a29e; margin-top: 15px;">Educational purposes only. Not investment advice.</p>
     </div>
+</div>
+
+<!-- Golden Opportunity Screen — checkpoint piece6_request_access_port (2026-12-13), ported
+     from UAT/uat.html verbatim (markup unchanged; UAT's own design). -->
+<div class="overlay" id="goldenOpportunityOverlay" style="display:none;z-index:10001;" onclick="if(event.target.id==='goldenOpportunityOverlay')closeGoldenScreen()">
+  <div class="popup" style="max-width:360px;background:linear-gradient(160deg,#1a0a2e 0%,#2d1461 60%,#7c4a00 100%);color:#fff;border:2px solid #d97706;">
+    <div class="close-btn" onclick="closeGoldenScreen()" style="color:#f5d67b;">✕</div>
+    <div style="font-size:2.2rem;margin-bottom:8px;">🎁</div>
+    <h3 style="font-size:1.15rem;font-weight:800;color:#f5d67b;margin:0 0 6px;">Limited Free Access</h3>
+    <p style="font-size:0.82rem;opacity:0.85;margin:0 0 14px;line-height:1.5;">You're being offered <b>complimentary access</b> to Trade2Spend's premium trade analysis. This is a time-sensitive opportunity — stay active to keep your access.</p>
+    <div style="background:rgba(255,255,255,0.08);border-radius:12px;padding:12px;text-align:left;margin-bottom:18px;font-size:0.8rem;line-height:1.8;">
+      <div>✅ Free access to paid trade alerts</div>
+      <div>✅ Full analysis &amp; follow-ups</div>
+      <div style="margin:4px 0;padding:5px 8px;border-radius:8px;border:1px solid #f5d67b;background:rgba(245,214,123,0.16);color:#f5d67b;font-weight:800;">⚡ Active only as long as you stay engaged</div>
+      <div id="golden-inact-line">⚠️ Access is removed if you stay inactive</div>
+    </div>
+    <button onclick="showAccessRequestModal()" style="background:linear-gradient(135deg,#d97706,#b45309);color:#fff;border:none;border-radius:12px;padding:13px 20px;font-size:0.92rem;font-weight:800;cursor:pointer;width:100%;font-family:inherit;letter-spacing:0.02em;">Continue to Apply →</button>
+    <p style="font-size:0.68rem;opacity:0.55;margin-top:10px;">Not SEBI registered · Educational purposes only</p>
+  </div>
+</div>
+
+<!-- Free Access Request Form — checkpoint piece6_request_access_port (2026-12-13), ported
+     from UAT/uat.html verbatim. -->
+<div class="overlay" id="accessRequestOverlay" style="display:none;z-index:10002;" onclick="if(event.target.id==='accessRequestOverlay')closeRequestModal()">
+  <div class="popup" style="max-width:360px;">
+    <div style="display:flex;align-items:center;margin-bottom:16px;">
+      <button onclick="_faBackBtn()" style="background:none;border:none;cursor:pointer;padding:4px 8px 4px 0;font-size:1.1rem;color:var(--primary);font-weight:700;line-height:1;">← Back</button>
+      <h3 style="font-size:1.05rem;font-weight:800;color:var(--primary);margin:0;flex:1;">Apply for Free Access</h3>
+      <div class="close-btn" onclick="closeRequestModal()" style="position:static;margin:0;">✕</div>
+    </div>
+    <div id="fa-mobile-section" style="margin-bottom:12px;">
+      <div style="background:#f0f4ff;border-radius:8px;padding:8px 12px;text-align:left;">
+        <span style="font-size:0.72rem;color:var(--muted);">Registered mobile: </span>
+        <span id="fa-mobile-display" style="font-size:0.78rem;font-weight:700;color:var(--primary);">—</span>
+      </div>
+    </div>
+    <div id="fa-name-row" style="margin-bottom:14px;">
+      <label style="font-size:0.78rem;font-weight:700;color:var(--text);display:block;margin-bottom:5px;">Your Name <span style="color:#dc2626;">*</span></label>
+      <input id="fa-name-input" type="text" placeholder="Enter your full name" maxlength="60"
+        style="width:100%;box-sizing:border-box;padding:10px 12px;border:1.5px solid var(--border);border-radius:10px;font-size:0.88rem;font-family:inherit;background:var(--card);color:var(--text);outline:none;" />
+    </div>
+    <div id="fa-consent-row" style="background:#fff5f5;border:2px solid #dc2626;border-radius:10px;padding:12px;margin-bottom:14px;">
+      <p style="font-size:0.72rem;font-weight:800;color:#dc2626;margin:0 0 8px;text-align:left;">⚠️ MANDATORY DISCLAIMER — READ CAREFULLY</p>
+      <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;">
+        <input type="checkbox" id="fa-consent-check" onchange="_faCheckEnable()" style="margin-top:3px;flex-shrink:0;width:18px;height:18px;accent-color:#dc2626;" />
+        <span style="font-size:0.78rem;color:#7f1d1d;line-height:1.6;text-align:left;">Trade2Spend is <b>NOT registered with SEBI</b> as a Research Analyst or Investment Advisor. All trade alerts and posts are strictly for <b>educational purposes only</b> and do <b>not</b> constitute investment advice. Trading in options and derivatives involves <b>significant risk of loss</b>. I accept full responsibility for my own trading decisions.</span>
+      </label>
+    </div>
+    <button id="fa-submit-btn" onclick="_submitAccessRequest()" disabled
+      style="background:var(--primary);color:white;border:none;border-radius:12px;padding:12px 20px;font-size:0.9rem;font-weight:700;cursor:pointer;width:100%;font-family:inherit;opacity:0.5;transition:opacity 0.2s;">Submit Request →</button>
+    <div id="fa-submit-msg" style="display:none;margin-top:10px;font-size:0.8rem;text-align:center;"></div>
+    <p id="fa-compliance-note" style="font-size:0.68rem;color:#a8a29e;margin-top:10px;text-align:center;">Your consent is permanently logged for compliance. Not investment advice.</p>
+    <!-- Inline PIN entry — shown when registered member mobile detected -->
+    <div id="fa-pin-section" style="display:none;text-align:center;padding-top:4px;">
+      <p id="fa-pin-label" style="font-size:0.88rem;font-weight:700;color:#4a2a78;margin:0 0 18px;">Enter your PIN to continue</p>
+      <div style="display:flex;gap:16px;justify-content:center;margin-bottom:22px;">
+        <div id="fa-d0" style="width:15px;height:15px;border-radius:50%;background:#f3f0f8;border:2px solid #d8ceed;transition:all .2s;"></div>
+        <div id="fa-d1" style="width:15px;height:15px;border-radius:50%;background:#f3f0f8;border:2px solid #d8ceed;transition:all .2s;"></div>
+        <div id="fa-d2" style="width:15px;height:15px;border-radius:50%;background:#f3f0f8;border:2px solid #d8ceed;transition:all .2s;"></div>
+        <div id="fa-d3" style="width:15px;height:15px;border-radius:50%;background:#f3f0f8;border:2px solid #d8ceed;transition:all .2s;"></div>
+      </div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:9px;max-width:240px;margin:0 auto 12px;">
+        <button onclick="_faPinKey('1')" style="height:52px;border-radius:12px;background:#f9f8fc;border:1.5px solid #ede8f5;color:#1a2030;font-size:20px;font-weight:600;cursor:pointer;font-family:inherit;">1</button>
+        <button onclick="_faPinKey('2')" style="height:52px;border-radius:12px;background:#f9f8fc;border:1.5px solid #ede8f5;color:#1a2030;font-size:20px;font-weight:600;cursor:pointer;font-family:inherit;">2</button>
+        <button onclick="_faPinKey('3')" style="height:52px;border-radius:12px;background:#f9f8fc;border:1.5px solid #ede8f5;color:#1a2030;font-size:20px;font-weight:600;cursor:pointer;font-family:inherit;">3</button>
+        <button onclick="_faPinKey('4')" style="height:52px;border-radius:12px;background:#f9f8fc;border:1.5px solid #ede8f5;color:#1a2030;font-size:20px;font-weight:600;cursor:pointer;font-family:inherit;">4</button>
+        <button onclick="_faPinKey('5')" style="height:52px;border-radius:12px;background:#f9f8fc;border:1.5px solid #ede8f5;color:#1a2030;font-size:20px;font-weight:600;cursor:pointer;font-family:inherit;">5</button>
+        <button onclick="_faPinKey('6')" style="height:52px;border-radius:12px;background:#f9f8fc;border:1.5px solid #ede8f5;color:#1a2030;font-size:20px;font-weight:600;cursor:pointer;font-family:inherit;">6</button>
+        <button onclick="_faPinKey('7')" style="height:52px;border-radius:12px;background:#f9f8fc;border:1.5px solid #ede8f5;color:#1a2030;font-size:20px;font-weight:600;cursor:pointer;font-family:inherit;">7</button>
+        <button onclick="_faPinKey('8')" style="height:52px;border-radius:12px;background:#f9f8fc;border:1.5px solid #ede8f5;color:#1a2030;font-size:20px;font-weight:600;cursor:pointer;font-family:inherit;">8</button>
+        <button onclick="_faPinKey('9')" style="height:52px;border-radius:12px;background:#f9f8fc;border:1.5px solid #ede8f5;color:#1a2030;font-size:20px;font-weight:600;cursor:pointer;font-family:inherit;">9</button>
+        <button style="visibility:hidden;height:52px;"></button>
+        <button onclick="_faPinKey('0')" style="height:52px;border-radius:12px;background:#f9f8fc;border:1.5px solid #ede8f5;color:#1a2030;font-size:20px;font-weight:600;cursor:pointer;font-family:inherit;">0</button>
+        <button onclick="_faPinDel()" style="height:52px;border-radius:12px;background:#f9f8fc;border:1.5px solid #ede8f5;color:#9ca3af;font-size:16px;cursor:pointer;font-family:inherit;">⌫</button>
+      </div>
+      <p id="fa-pin-err" style="font-size:0.75rem;color:#dc2626;min-height:16px;margin:0 0 8px;"></p>
+    </div>
+    <!-- Pending approval section -->
+    <div id="fa-pending-section" style="display:none;text-align:center;padding-top:4px;">
+      <div style="font-size:2rem;margin-bottom:10px;">⏳</div>
+      <p style="font-size:0.9rem;font-weight:700;color:#4a2a78;margin:0 0 8px;">Request Under Review</p>
+      <p style="font-size:0.8rem;color:#6b7280;margin:0 0 18px;line-height:1.5;">Your access request has been submitted. We'll review and notify you once approved.</p>
+      <button onclick="_faContinueLimited()" style="background:#4a2a78;color:#fff;border:none;border-radius:12px;padding:11px 20px;font-size:0.88rem;font-weight:700;cursor:pointer;width:100%;font-family:inherit;">Continue as Limited Access →</button>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -1188,9 +1276,557 @@
         if (tabEl) switchTab('trades', tabEl);
     }
 
-    function showPopup() { document.getElementById('premiumPopup').style.display = 'flex'; _trackEvent('premium_popup_open', {}); } // checkpoint piece3_activity_tracking
+    function showPopup() { document.getElementById('premiumPopup').style.display = 'flex'; _trackEvent('premium_popup_open', {}); _populateFreeAccessCTA().catch(() => {}); } // checkpoint piece3_activity_tracking; piece6_request_access_port adds the CTA fill
     function closePopup() { document.getElementById('premiumPopup').style.display = 'none'; }
     function closePopupBg(e) { if(e.target.id === 'premiumPopup') closePopup(); }
+
+    // ── FREE ACCESS REQUEST SYSTEM — checkpoint piece6_request_access_port (2026-12-13) ──────
+    // Ported from UAT's uat.html (_populateFreeAccessCTA onward), function/variable names kept
+    // verbatim (internal implementation detail, not UAT branding). Substitutions applied
+    // throughout, consistently: /uat-* routes -> /prod-* (or plain /verify-pin,/setup-pin,
+    // already used by login.html); _VM -> the existing _ACT_VM constant; t2s_uat_* localStorage
+    // keys -> the existing t2s_* keys already used elsewhere in this file; @T2Sview/_tgHref(...)
+    // -> plain https://t.me/tusharview links, matching login.html's own existing wording for
+    // each equivalent message; t2s_uat_lock_until's member-scoped locked_mid check dropped —
+    // this file's shared t2s_lock_until key stays unscoped, matching login.html's own existing
+    // check (Codex round 1 finding, piece6_request_access_port review, 2026-12-13).
+
+    async function _populateFreeAccessCTA() {
+        const cta = document.getElementById('popup-free-access-cta');
+        if (!cta) return;
+        const memberId = localStorage.getItem('t2s_member_id');
+        if (!memberId) {
+            try {
+                const flags = await _faFeatureFlag();
+                if (!flags || flags.value === false) { cta.innerHTML = ''; return; }
+                cta.innerHTML = `<button onclick="closePopup();showGoldenOpportunityScreen()" style="background:linear-gradient(135deg,#d97706,#b45309);color:white;border:none;border-radius:12px;padding:10px 18px;font-size:0.85rem;font-weight:700;cursor:pointer;width:100%;margin-top:4px;font-family:inherit;">🎁 Request Free Access →</button>`;
+            } catch(e) { cta.innerHTML = ''; }
+            return;
+        }
+        try {
+            const [flags, member] = await Promise.all([
+                _faFeatureFlag(),
+                _p4('/prod-resolve-member', { member_id: memberId })
+            ]);
+            if (!flags || flags.value === false) { cta.innerHTML = ''; return; }
+            const m = member && member.exists ? member : {};
+            if (m.free_access === true) { cta.innerHTML = `<p style="font-size:0.78rem;color:#059669;background:#f0fdf4;border-radius:10px;padding:9px;margin:0;">✅ You already have free access!</p>`; return; }
+            if (m.free_access_blocked === true) { cta.innerHTML = `<p style="font-size:0.75rem;color:#a8a29e;margin:0;">Access blocked. Contact <a href="https://t.me/tusharview" target="_blank" rel="noopener" style="color:var(--primary);">@tusharview</a>.</p>`; return; }
+            const lr = await _p4('/prod-access-request-status', { member_id: memberId });
+            if (lr && lr.status === 'pending') {
+                cta.innerHTML = `<p style="font-size:0.8rem;color:#059669;background:#f0fdf4;border-radius:10px;padding:9px;margin:0;">⏳ Request pending — you'll be notified when reviewed.</p>`;
+            } else if (lr && lr.status === 'blocked' && lr.block_reason === 'removed') {
+                cta.innerHTML = `<div style="background:#fef3c7;border-radius:10px;padding:10px;font-size:0.78rem;color:#92400e;margin:0;"><b>⚠️ Free access removed</b><br><button onclick="closePopup();showGoldenOpportunityScreen()" style="background:var(--accent);color:white;border:none;border-radius:8px;padding:7px 14px;font-size:0.78rem;font-weight:700;cursor:pointer;margin-top:8px;font-family:inherit;">Re-apply for Free Access →</button></div>`;
+            } else if (lr && lr.block_reason === 'inactivity') {
+                cta.innerHTML = `<div style="background:#fef3c7;border-radius:10px;padding:10px;font-size:0.78rem;color:#92400e;margin:0;"><b>⚠️ Free access removed</b> — no activity for several market days.<br><button onclick="closePopup();showGoldenOpportunityScreen()" style="background:var(--accent);color:white;border:none;border-radius:8px;padding:7px 14px;font-size:0.78rem;font-weight:700;cursor:pointer;margin-top:8px;font-family:inherit;">Re-apply for Free Access →</button></div>`;
+            } else if (lr && lr.status === 'rejected' && lr.last_rejected_at) {
+                const retryAt = new Date(new Date(lr.last_rejected_at).getTime() + 24 * 3_600_000);
+                if (retryAt.getTime() > Date.now()) {
+                    const h = Math.ceil((retryAt.getTime() - Date.now()) / 3_600_000);
+                    cta.innerHTML = `<p style="font-size:0.75rem;color:#a8a29e;margin:0;">Request rejected. Re-apply in ~${h}h.</p>`;
+                } else {
+                    cta.innerHTML = `<button onclick="closePopup();showGoldenOpportunityScreen()" style="background:linear-gradient(135deg,#d97706,#b45309);color:white;border:none;border-radius:12px;padding:10px 18px;font-size:0.85rem;font-weight:700;cursor:pointer;width:100%;margin-top:4px;font-family:inherit;">🎁 Request Free Access →</button>`;
+                }
+            } else {
+                cta.innerHTML = `<button onclick="closePopup();showGoldenOpportunityScreen()" style="background:linear-gradient(135deg,#d97706,#b45309);color:white;border:none;border-radius:12px;padding:10px 18px;font-size:0.85rem;font-weight:700;cursor:pointer;width:100%;margin-top:4px;font-family:inherit;">🎁 Request Free Access →</button>`;
+            }
+        } catch(e) { cta.innerHTML = ''; }
+    }
+
+    // checkpoint piece6_request_access_port (2026-12-13) — direct call to /member-sb's new
+    // feature_flags branch (server.js), bypassing the shared sbFetch() dispatcher (which has
+    // no route for this table and is left untouched by this piece). No token required —
+    // read-only, scoped to this one literal path server-side.
+    async function _faFeatureFlag() {
+        try {
+            const res = await fetch(_MEMBER_SB_PROXY, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: null, path: 'feature_flags?key=eq.free_access_requests_enabled&select=value', method: 'GET' }) });
+            const rows = await res.json();
+            return Array.isArray(rows) && rows[0] ? rows[0] : null;
+        } catch(e) { return null; }
+    }
+
+    function showGoldenOpportunityScreen() {
+        document.getElementById('goldenOpportunityOverlay').style.display = 'flex';
+        _trackEvent('button_click', { button: 'request_access_golden' });
+    }
+    function closeGoldenScreen() { document.getElementById('goldenOpportunityOverlay').style.display = 'none'; }
+
+    function _faCheckEnable() {
+        const btn = document.getElementById('fa-submit-btn');
+        const hasName = !!document.getElementById('fa-name-input')?.value.trim();
+        const hasConsent = !!document.getElementById('fa-consent-check')?.checked;
+        const mobileInput = document.getElementById('fa-mobile-input');
+        const hasMobile = !mobileInput || mobileInput.value.length === 10;
+        const isBlocked = _faMobileBlocked;
+        const ok = hasName && hasConsent && hasMobile && !isBlocked;
+        if (btn) { btn.disabled = !ok; btn.style.opacity = ok ? '1' : '0.5'; }
+    }
+
+    var _faPendingMember = null, _faPinBuffer = '', _faPinAttempts = 0, _faPinMode = 'verify', _faPinSetupFirst = '', _faPhase = 'mobile', _faRegBackCount = 0, _faMobileBlocked = false;
+    // Single source of truth for modal visibility. Calling this is the ONLY way to change what's shown.
+    function _faRenderPhase(phase) {
+        _faPhase = phase;
+        const s = (id, show) => { const el = document.getElementById(id); if (el) el.style.display = show ? '' : 'none'; };
+        s('fa-name-row',        phase === 'form');
+        s('fa-consent-row',     phase === 'form');
+        s('fa-submit-btn',      phase === 'form');
+        s('fa-compliance-note', phase === 'form');
+        s('fa-pin-section',     phase === 'pin');
+        s('fa-pending-section', phase === 'pending');
+        const ms = document.getElementById('fa-mobile-section');
+        if (!ms) return;
+        if (phase === 'mobile') {
+            ms.style.display = ''; ms.style.marginBottom = '12px';
+            ms.innerHTML = `
+                <label style="font-size:0.78rem;font-weight:700;color:var(--text);display:block;margin-bottom:5px;">Mobile Number <span style="color:#dc2626;">*</span></label>
+                <div style="display:flex;align-items:center;gap:6px;">
+                    <span style="padding:8px 10px;background:#f3f0f8;border:1.5px solid #e5e0f0;border-radius:8px;font-size:0.85rem;font-weight:600;color:var(--primary);white-space:nowrap;">+91</span>
+                    <input id="fa-mobile-input" type="tel" placeholder="10-digit mobile number" maxlength="10" inputmode="numeric"
+                        oninput="this.value=this.value.replace(/\\D/g,'');_faMobileBlocked=false;var _h=document.getElementById('fa-mobile-hint');if(_h){_h.innerHTML='';};_faCheckEnable()"
+                        onblur="_faMobileBlur()"
+                        style="flex:1;padding:8px 10px;border:1.5px solid var(--border);border-radius:8px;font-size:0.85rem;font-family:inherit;background:var(--card);color:var(--text);outline:none;" />
+                </div>
+                <div id="fa-mobile-hint" style="font-size:0.76rem;margin-top:6px;min-height:16px;"></div>`;
+        } else if (phase === 'pin' || phase === 'pending') {
+            ms.style.display = 'none';
+        } else if (phase === 'form') {
+            ms.style.display = ''; // keep the input that's already there from mobile phase
+        }
+    }
+    function _faGetDeviceId() {
+        let id = localStorage.getItem('t2s_device_id');
+        if (!id) { const b = crypto.getRandomValues(new Uint8Array(12)); id = 'dev_' + Array.from(b, x => x.toString(16).padStart(2,'0')).join(''); localStorage.setItem('t2s_device_id', id); }
+        return id;
+    }
+    // checkpoint piece6_request_access_port (2026-12-13) — thin helper for the 5 pre-login
+    // doors (/prod-resolve-member, /prod-lock-status, /prod-access-request-status,
+    // /prod-submit-access-request, /prod-audit-event), ported from UAT's _p4. Returns the
+    // parsed JSON response, or null on any network/parse failure — never throws, so a call
+    // site that needs fail-closed behavior must check for null explicitly.
+    async function _p4(path, body) {
+        try {
+            const res = await fetch(`${_ACT_VM}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+            if (!res.ok) return null;
+            return await res.json();
+        } catch (e) { return null; }
+    }
+    // checkpoint piece6_request_access_port (2026-12-13) — never offer PIN entry or setup to
+    // a member who hasn't actually been approved yet; ported from UAT's _faApprovalGate.
+    // Returns {gate:'approved'} — proceed to PIN entry/setup as before.
+    //         {gate:'blocked', message} — stop here, show this message, never proceed to PIN.
+    //         {gate:'apply'} — not yet approved, but nothing stops a fresh/renewed application;
+    //                          show the request form instead (the submit door re-checks
+    //                          everything again at actual submit time regardless — this is
+    //                          just the early warning).
+    async function _faApprovalGate(member) {
+        if (member.tier === 'paid' || member.free_access) return { gate: 'approved' };
+        const req = await _p4('/prod-access-request-status', { member_id: member.id });
+        if (req === null || req.error) return { gate: 'blocked', message: 'Unable to verify. Check your connection and try again.' };
+        if (!req.exists) return { gate: 'apply' };
+        if (req.status === 'pending') return { gate: 'blocked', message: 'Your request is already pending. You will be notified once reviewed.' };
+        if (req.status === 'rejected' && req.last_rejected_at && new Date() < new Date(new Date(req.last_rejected_at).getTime() + 24 * 3600000)) {
+            return { gate: 'blocked', message: 'Please wait 24 hours after rejection before applying again. <a href="https://t.me/tusharview" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">Contact @tusharview</a> if you need help.' };
+        }
+        if (req.status === 'blocked' && req.block_reason !== 'inactivity' && req.block_reason !== 'removed') {
+            return { gate: 'blocked', message: 'Your account is blocked. <a href="https://t.me/tusharview" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">Contact @tusharview</a> on Telegram.' };
+        }
+        return { gate: 'apply' };
+    }
+    // checkpoint piece6_request_access_port (2026-12-13) — mirrors login.html's own device
+    // precheck, so this mini sign-up form's PIN-setup step is never shown to a mismatched
+    // device either. Fails CLOSED on any lookup error. Ported from UAT's _faSetupDeviceCheck.
+    async function _faSetupDeviceCheck(memberId, deviceId) {
+        try {
+            const r = await _p4('/prod-access-request-status', { member_id: memberId });
+            if (!r || r.error || r.device_ids_error) return 'error';
+            const withDevice = Array.isArray(r.device_ids) ? r.device_ids.filter(Boolean) : [];
+            if (withDevice.length && !withDevice.includes(deviceId)) return 'mismatch';
+            return 'ok';
+        } catch (e) { return 'error'; }
+    }
+    function _faUpdateDots(buf) {
+        for (let i = 0; i < 4; i++) { const d = document.getElementById('fa-d' + i); if (!d) return; d.style.background = i < buf.length ? '#4a2a78' : '#f3f0f8'; d.style.borderColor = i < buf.length ? '#4a2a78' : '#d8ceed'; }
+    }
+    function _faPinKey(k) {
+        if (_faPinBuffer.length >= 4) return;
+        _faPinBuffer += k; _faUpdateDots(_faPinBuffer);
+        if (_faPinBuffer.length === 4) {
+            if (_faPinMode === 'setup_1') setTimeout(_faSetupPin1, 120);
+            else if (_faPinMode === 'setup_2') setTimeout(_faSetupPin2, 120);
+            else setTimeout(_faVerifyPin, 120);
+        }
+    }
+    function _faPinDel() { _faPinBuffer = _faPinBuffer.slice(0,-1); _faUpdateDots(_faPinBuffer); document.getElementById('fa-pin-err').textContent = ''; }
+    // checkpoint piece6_request_access_port (2026-12-13) — PIN check happens entirely
+    // server-side (bcrypt, atomic lockout counters), same route login.html already uses.
+    async function _faVerifyPin() {
+        if (!_faPendingMember) return;
+        const did = _faGetDeviceId();
+        try {
+            const res = await fetch(`${_ACT_VM}/verify-pin`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ member_id: _faPendingMember.id, device_id: did, pin: _faPinBuffer }) });
+            const d = await res.json();
+            if (d.success) {
+                localStorage.setItem('t2s_member_id', _faPendingMember.id);
+                localStorage.setItem('t2s_mode', (_faPendingMember.tier === 'paid' || _faPendingMember.free_access) ? 'paid' : 'free');
+                localStorage.setItem('t2s_last_login', Date.now().toString());
+                if (d.sessionToken) localStorage.setItem('t2s_member_token', d.sessionToken);
+                if (_faPendingMember.tier === 'paid' || _faPendingMember.free_access) localStorage.removeItem('t2s_request_pending');
+                closeRequestModal();
+                window.location.reload();
+                return;
+            }
+            _faPinBuffer = ''; _faUpdateDots('');
+            if (d.locked) {
+                const lu = new Date(d.locked_until); const mins = Math.max(1, Math.ceil((lu - new Date()) / 60000));
+                document.getElementById('fa-pin-err').innerHTML = `Account locked — ${mins} min remaining. <a href="https://t.me/tusharview" target="_blank" style="color:#4a2a78;font-weight:700;text-decoration:underline;">Contact @tusharview</a> to unlock.`;
+                document.getElementById('fa-pin-section').querySelectorAll('button').forEach(b => b.disabled = true);
+                let _faUBtn=document.getElementById('fa-pin-unlock-btn');
+                if(!_faUBtn){_faUBtn=document.createElement('button');_faUBtn.id='fa-pin-unlock-btn';_faUBtn.style.cssText='margin-top:8px;padding:8px 18px;background:#4a2a78;color:#fff;border:none;border-radius:8px;font-size:12px;font-weight:600;font-family:inherit;cursor:pointer;width:100%;';_faUBtn.textContent='🔓 Request Unlock';_faUBtn.onclick=_faRequestUnlock;document.getElementById('fa-pin-section').appendChild(_faUBtn);}
+                _faUBtn.style.display='block';_faUBtn.disabled=false;_faUBtn.style.opacity='1';_faUBtn.textContent='🔓 Request Unlock';_faUBtn.onclick=_faRequestUnlock;
+                localStorage.setItem('t2s_lock_until', d.locked_until);
+            } else if (d.limitReached) {
+                document.getElementById('fa-pin-err').textContent = 'Maximum concurrent login limit reached. Log out from another device first.';
+            } else {
+                const rem = typeof d.attemptsRemaining === 'number' ? d.attemptsRemaining : 0;
+                document.getElementById('fa-pin-err').textContent = `Incorrect PIN. ${rem} attempt${rem>1?'s':''} remaining.`;
+            }
+        } catch(e) {
+            _faPinBuffer = ''; _faUpdateDots('');
+            document.getElementById('fa-pin-err').textContent = 'Verification failed. Check connection.';
+        }
+    }
+    function _faShowPinSection(member, label) {
+        _faPendingMember = member; _faPinBuffer = ''; _faPinAttempts = 0; _faPinMode = 'verify';
+        _faUpdateDots('');
+        document.getElementById('fa-pin-err').innerHTML = '';
+        document.getElementById('fa-pin-section').querySelectorAll('button').forEach(b => b.disabled = false);
+        const _faExUBtn=document.getElementById('fa-pin-unlock-btn');if(_faExUBtn)_faExUBtn.style.display='none';
+        const lbl = document.getElementById('fa-pin-label'); if (lbl) lbl.textContent = label || 'Enter your PIN to continue';
+        _faRenderPhase('pin');
+    }
+    function _faShowPinSetup(member, pinLabel) {
+        _faPendingMember = member; _faPinBuffer = ''; _faPinAttempts = 0; _faPinSetupFirst = ''; _faPinMode = 'setup_1';
+        _faUpdateDots('');
+        document.getElementById('fa-pin-err').textContent = '';
+        document.getElementById('fa-pin-section').querySelectorAll('button').forEach(b => b.disabled = false);
+        const lbl = document.getElementById('fa-pin-label'); if (lbl) lbl.textContent = pinLabel || 'Create a 4-digit PIN';
+        _faRenderPhase('pin');
+    }
+    async function _faRequestUnlock(){
+        const btn=document.getElementById('fa-pin-unlock-btn');
+        const errEl=document.getElementById('fa-pin-err');
+        const lastAt=parseInt(localStorage.getItem('t2s_unlock_req_at')||'0');
+        if(lastAt&&Date.now()-lastAt<2*60*60*1000){
+            errEl.innerHTML='Unlock request already submitted. <a href="https://t.me/tusharview" target="_blank" style="color:#4a2a78;font-weight:700;text-decoration:underline;">Contact @tusharview</a> if needed.';
+            if(btn){btn.textContent='Request Submitted';btn.disabled=true;btn.style.opacity='0.5';}return;
+        }
+        if(btn){btn.disabled=true;btn.textContent='Sending…';}
+        try{
+            const mid=_faPendingMember?_faPendingMember.id:null;
+            const _ur=await _p4('/prod-audit-event',{event_type:'unlock_request',member_id:mid,device_id:_faGetDeviceId(),event_data:{mobile:'+91'+(document.getElementById('fa-mobile-input')?.value||'')}});
+            if(!_ur||!_ur.success)throw new Error('audit_write_failed');
+            localStorage.setItem('t2s_unlock_req_at',Date.now().toString());
+            errEl.style.color='#059669';
+            errEl.innerHTML='✓ Unlock request sent. <a href="https://t.me/tusharview" target="_blank" style="color:#4a2a78;font-weight:700;text-decoration:underline;">Contact @tusharview</a> if needed.';
+            if(btn){btn.textContent='Request Submitted';btn.disabled=true;btn.style.opacity='0.5';}
+        }catch(e){
+            if(btn){btn.disabled=false;btn.textContent='🔓 Request Unlock';}
+        }
+    }
+    function _faSetupPin1() {
+        _faPinSetupFirst = _faPinBuffer; _faPinBuffer = ''; _faUpdateDots('');
+        document.getElementById('fa-pin-err').textContent = '';
+        const lbl = document.getElementById('fa-pin-label'); if (lbl) lbl.textContent = 'Confirm your PIN';
+        _faPinMode = 'setup_2';
+    }
+    async function _faSetupPin2() {
+        if (_faPinBuffer !== _faPinSetupFirst) {
+            document.getElementById('fa-pin-err').textContent = 'PINs do not match. Try again.';
+            _faPinBuffer = ''; _faPinSetupFirst = ''; _faUpdateDots('');
+            const lbl = document.getElementById('fa-pin-label'); if (lbl) lbl.textContent = 'Create a 4-digit PIN';
+            _faPinMode = 'setup_1'; return;
+        }
+        try {
+            const did = _faGetDeviceId();
+            const mob = '+91' + (document.getElementById('fa-mobile-input')?.value || '');
+            const res = await fetch(`${_ACT_VM}/setup-pin`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ mobile: mob, device_id: did, pin: _faPinBuffer }) });
+            const d = await res.json();
+            if (!d.success) {
+                const _faPinErrEl = document.getElementById('fa-pin-err');
+                if (d.deviceMismatch) {
+                    _faPinErrEl.innerHTML = 'Please complete PIN setup from the same device you used to apply for access. <a href="https://t.me/tusharview" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">Contact @tusharview</a> if you need help.';
+                } else if (d.deviceNotRegistered) {
+                    _faPinErrEl.innerHTML = 'This PIN reset can only be completed from your previously registered device. <a href="https://t.me/tusharview" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">Contact @tusharview</a> if you need help.';
+                } else {
+                    _faPinErrEl.textContent = d.limitReached ? 'Maximum concurrent login limit reached. Log out from another device first.' : 'Error saving PIN. Try again.';
+                }
+                _faPinBuffer = ''; _faUpdateDots('');
+                return;
+            }
+            localStorage.setItem('t2s_member_id', _faPendingMember.id);
+            localStorage.setItem('t2s_mode', (_faPendingMember.tier === 'paid' || _faPendingMember.free_access) ? 'paid' : 'free');
+            localStorage.setItem('t2s_last_login', Date.now().toString());
+            if (d.sessionToken) localStorage.setItem('t2s_member_token', d.sessionToken);
+            if (_faPendingMember.tier === 'paid' || _faPendingMember.free_access) localStorage.removeItem('t2s_request_pending');
+            closeRequestModal();
+            window.location.reload();
+        } catch(e) {
+            document.getElementById('fa-pin-err').textContent = 'Error saving PIN. Try again.';
+            _faPinBuffer = ''; _faUpdateDots('');
+        }
+    }
+    function _faContinueLimited() {
+        const mid = (_faPendingMember && _faPendingMember.id) || localStorage.getItem('t2s_member_id');
+        if (mid) localStorage.setItem('t2s_member_id', mid);
+        localStorage.setItem('t2s_mode', 'free');
+        localStorage.setItem('t2s_request_pending', '1');
+        closeRequestModal();
+        window.location.reload();
+    }
+    function _faChangeMobile() {
+        _faPendingMember = null; _faPinBuffer = ''; _faPinAttempts = 0; _faPinSetupFirst = ''; _faPinMode = 'verify';
+        document.getElementById('fa-pin-err').textContent = '';
+        _faRenderPhase('mobile');
+    }
+    function _faShowBlocked(until) {
+        closeGoldenScreen();
+        closeRequestModal();
+        const rem = Math.max(1, Math.ceil((until - Date.now()) / 60000));
+        const timeStr = rem >= 60 ? `${Math.floor(rem/60)}h ${rem%60>0?rem%60+'m':''}`.trim() : `${rem} min`;
+        const existing = document.getElementById('fa-blocked-overlay');
+        if (existing) existing.remove();
+        const el = document.createElement('div');
+        el.id = 'fa-blocked-overlay';
+        el.style.cssText = 'position:fixed;inset:0;z-index:10003;background:rgba(0,0,0,0.65);display:flex;align-items:center;justify-content:center;padding:20px;';
+        el.innerHTML = `<div style="background:#fff;border-radius:20px;padding:28px 24px;max-width:320px;width:100%;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,0.3);">
+            <div style="font-size:2.5rem;margin-bottom:10px;">🚫</div>
+            <div style="font-size:1.05rem;font-weight:800;color:#dc2626;margin-bottom:8px;">Device Temporarily Blocked</div>
+            <div style="font-size:0.83rem;color:#6b7280;line-height:1.6;margin-bottom:20px;">Multiple attempts detected. Please try again after <strong>${timeStr}</strong>.</div>
+            <button onclick="document.getElementById('fa-blocked-overlay').remove()" style="background:#f3f0f8;border:none;border-radius:10px;padding:10px 24px;font-size:0.88rem;font-weight:700;color:#4a2a78;cursor:pointer;font-family:inherit;">Close</button>
+        </div>`;
+        document.body.appendChild(el);
+    }
+    function _faBackBtn() {
+        if (_faPhase === 'pin' && _faPendingMember) {
+            _faRegBackCount++;
+            if (_faRegBackCount >= 5) {
+                const blockUntil = Date.now() + 4 * 3600000;
+                localStorage.setItem('t2s_back_block_until', blockUntil.toString());
+                _faRegBackCount = 0;
+                _faShowBlocked(blockUntil);
+                return;
+            }
+            _faPendingMember = null; _faPinBuffer = ''; _faPinAttempts = 0; _faPinSetupFirst = '';
+            document.getElementById('fa-pin-err').textContent = '';
+            const _nameEl = document.getElementById('fa-name-input');
+            const _cbEl = document.getElementById('fa-consent-check');
+            const _msgEl = document.getElementById('fa-submit-msg');
+            const _btnEl = document.getElementById('fa-submit-btn');
+            if (_nameEl) _nameEl.value = '';
+            if (_cbEl) _cbEl.checked = false;
+            if (_msgEl) { _msgEl.style.display = 'none'; _msgEl.innerHTML = ''; }
+            if (_btnEl) { _btnEl.disabled = true; _btnEl.style.opacity = '0.5'; _btnEl.style.display = ''; _btnEl.textContent = 'Submit Request →'; }
+            _faRenderPhase('mobile'); _faRenderPhase('form'); _faCheckEnable();
+        } else {
+            closeRequestModal();
+            showGoldenOpportunityScreen();
+        }
+    }
+
+    async function _faMobileBlur() {
+        const input = document.getElementById('fa-mobile-input');
+        const hint = document.getElementById('fa-mobile-hint');
+        const mob = input?.value.trim() || '';
+        if (mob.length !== 10 || !/^[6-9]\d{9}$/.test(mob)) { if (hint) { hint.style.color='#dc2626'; hint.textContent = mob.length === 10 ? 'Please enter a valid Indian mobile number.' : ''; } return; }
+        if (hint) { hint.style.color = '#9ca3af'; hint.textContent = 'Checking…'; }
+        try {
+            const _faMember = await _p4('/prod-resolve-member', { mobile: '+91' + mob });
+            if (_faMember && _faMember.exists) {
+                const _faMid = _faMember.id;
+                if (_faMember.status === 'disabled') { hint.style.color='#dc2626'; hint.innerHTML='This account is suspended. Contact <a href="https://t.me/tusharview" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@tusharview</a> on Telegram.'; _faMobileBlocked=true; _faCheckEnable(); return; }
+                const _faReqActive=parseInt(localStorage.getItem('t2s_unlock_req_at')||'0')&&Date.now()-parseInt(localStorage.getItem('t2s_unlock_req_at')||'0')<2*60*60*1000;
+                function _faSetLockHint(mins){if(hint){hint.style.color='#dc2626';hint.innerHTML=_faReqActive?`Unlock request submitted — waiting for admin. ${mins} min remaining.`:`Account locked — ${mins} min remaining. <a href="https://t.me/tusharview" target="_blank" style="color:#4a2a78;font-weight:700;text-decoration:underline;">Contact @tusharview</a> on Telegram.`;}_faMobileBlocked=true;_faCheckEnable();}
+                const _faLockLs=localStorage.getItem('t2s_lock_until');
+                if(_faLockLs&&new Date()<new Date(_faLockLs)){const _faMinsLs=Math.max(1,Math.ceil((new Date(_faLockLs)-new Date())/60000));_faSetLockHint(_faMinsLs);return;}
+                const _faLockRow=await _p4('/prod-lock-status',{member_id:_faMid,device_id:localStorage.getItem('t2s_device_id')||_faGetDeviceId()});
+                if (_faLockRow===null) { if (hint) hint.textContent=''; _faMobileBlocked=false; _faCheckEnable(); return; }
+                if(_faLockRow&&_faLockRow.locked){const _faLuDb=new Date(_faLockRow.locked_until);const _faMinsDb=Math.max(1,Math.ceil((_faLuDb-new Date())/60000));localStorage.setItem('t2s_lock_until',_faLockRow.locked_until);_faSetLockHint(_faMinsDb);return;}
+                const _faGate = await _faApprovalGate(_faMember);
+                if (_faGate.gate === 'blocked') {
+                    if (hint) { hint.style.color = '#dc2626'; hint.innerHTML = _faGate.message; }
+                    _faMobileBlocked = true;
+                    _faCheckEnable();
+                    return;
+                }
+                if (_faGate.gate === 'apply') {
+                    if (hint) { hint.style.color = '#9ca3af'; hint.textContent = ''; }
+                    _faMobileBlocked = false;
+                    _faRenderPhase('form');
+                    _faCheckEnable();
+                    return;
+                }
+                _faMobileBlocked = true;
+                if (_faMember.pin_hash) {
+                    if (hint) { hint.style.color = '#4a2a78'; hint.textContent = 'Registered member — enter your PIN below.'; }
+                    _faShowPinSection(_faMember, 'Enter your PIN to continue');
+                } else {
+                    const _faDc = await _faSetupDeviceCheck(_faMid, _faGetDeviceId());
+                    if (_faDc !== 'ok') {
+                        if (hint) {
+                            hint.style.color = '#dc2626';
+                            hint.innerHTML = _faDc === 'mismatch'
+                                ? 'Please complete PIN setup from the same device you used to apply for access. Contact <a href="https://t.me/tusharview" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@tusharview</a> on Telegram if you need help.'
+                                : 'Unable to verify. Check your connection and try again.';
+                        }
+                        _faCheckEnable();
+                        return;
+                    }
+                    if (hint) { hint.style.color = '#4a2a78'; hint.textContent = 'Registered member — set up your PIN below.'; }
+                    _faShowPinSetup(_faMember, 'Create your 4-digit PIN');
+                }
+            } else if (_faMember === null) {
+                if (hint) hint.textContent = '';
+                _faMobileBlocked = false;
+            } else {
+                if (hint) { hint.style.color = '#9ca3af'; hint.textContent = ''; }
+                _faMobileBlocked = false;
+                _faRenderPhase('form');
+            }
+        } catch(e) { if (hint) hint.textContent = ''; _faMobileBlocked = false; }
+        _faCheckEnable();
+    }
+
+    function showAccessRequestModal() {
+        const _bbUntil = parseInt(localStorage.getItem('t2s_back_block_until') || '0');
+        if (Date.now() < _bbUntil) { _faShowBlocked(_bbUntil); return; }
+        closeGoldenScreen();
+        _faPendingMember = null; _faPinBuffer = ''; _faPinAttempts = 0; _faPinMode = 'verify'; _faPinSetupFirst = ''; _faMobileBlocked = false;
+        _faUpdateDots('');
+        const nameInput = document.getElementById('fa-name-input');
+        if (nameInput) { nameInput.value = ''; nameInput.oninput = _faCheckEnable; }
+        const cb = document.getElementById('fa-consent-check'); if (cb) cb.checked = false;
+        const btn = document.getElementById('fa-submit-btn');
+        if (btn) { btn.disabled = true; btn.style.opacity = '0.5'; btn.textContent = 'Submit Request →'; }
+        const msg = document.getElementById('fa-submit-msg'); if (msg) { msg.style.display = 'none'; msg.innerHTML = ''; }
+        const errEl = document.getElementById('fa-pin-err'); if (errEl) errEl.textContent = '';
+        _faRenderPhase('mobile');
+        _faRenderPhase('form');
+        document.getElementById('accessRequestOverlay').style.display = 'flex';
+    }
+    function closeRequestModal() {
+        document.getElementById('accessRequestOverlay').style.display = 'none';
+        document.body.style.overflow = '';
+        setTimeout(() => { try { document.activeElement.blur(); } catch(e) {} }, 50);
+    }
+
+    async function _submitAccessRequest() {
+        let resolvedMemberId = localStorage.getItem('t2s_member_id');
+        const name = document.getElementById('fa-name-input')?.value.trim() || '';
+        const consent = document.getElementById('fa-consent-check')?.checked;
+        const btn = document.getElementById('fa-submit-btn');
+        const msg = document.getElementById('fa-submit-msg');
+        if (!name || !consent) return;
+        const _mobileInputEl = document.getElementById('fa-mobile-input');
+        if (_faMobileBlocked) return;
+        let resolvedMobile = localStorage.getItem('t2s_mobile') ? '+91' + localStorage.getItem('t2s_mobile') : '';
+        if (resolvedMemberId && !resolvedMobile) {
+            const _mLookup = await _p4('/prod-resolve-member', { member_id: resolvedMemberId });
+            if (!_mLookup || !_mLookup.exists || !_mLookup.mobile) {
+                if (msg) { msg.style.display='block'; msg.style.color='#dc2626'; msg.textContent='Could not verify your account. Please try again.'; }
+                if (btn) { btn.disabled=false; btn.textContent='Submit Request →'; btn.style.opacity='1'; }
+                return;
+            }
+            resolvedMobile = _mLookup.mobile;
+        }
+        const consentText = 'Trade2Spend is NOT registered with SEBI as a Research Analyst or Investment Advisor. All trade alerts and posts are strictly for educational purposes only and do not constitute investment advice. Trading in options and derivatives involves significant risk of loss. I accept full responsibility for my own trading decisions.';
+        const deviceId = _faGetDeviceId();
+        const deviceType = /Mobi|Android/i.test(navigator.userAgent) ? 'mobile' : 'desktop';
+        if (!resolvedMemberId) {
+            const mobileInput = document.getElementById('fa-mobile-input');
+            const mob = mobileInput?.value.trim() || '';
+            if (mob.length !== 10 || !/^[6-9]\d{9}$/.test(mob)) {
+                if (msg) { msg.style.display='block'; msg.style.color='#dc2626'; msg.textContent='Please enter a valid 10-digit Indian mobile number (must start with 6, 7, 8 or 9).'; }
+                if (btn) { btn.disabled=false; btn.textContent='Submit Request →'; btn.style.opacity='1'; }
+                return;
+            }
+            if (btn) { btn.disabled=true; btn.textContent='Verifying...'; btn.style.opacity='0.7'; }
+            try {
+                const m = await _p4('/prod-resolve-member', { mobile: '+91' + mob });
+                if (m === null) {
+                    if (msg) { msg.style.display='block'; msg.style.color='#dc2626'; msg.textContent='Could not verify mobile. Please try again.'; }
+                    if (btn) { btn.disabled=false; btn.textContent='Submit Request →'; btn.style.opacity='1'; }
+                    return;
+                }
+                if (m.exists) {
+                    if (m.status === 'disabled') { if (msg) { msg.style.display='block'; msg.style.color='#dc2626'; msg.innerHTML='This account is suspended. Contact <a href="https://t.me/tusharview" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@tusharview</a> on Telegram.'; } if (btn) { btn.disabled=false; btn.textContent='Submit Request →'; btn.style.opacity='1'; } return; }
+                    const _faGate2 = await _faApprovalGate(m);
+                    if (_faGate2.gate === 'blocked') {
+                        if (msg) { msg.style.display='block'; msg.style.color='#dc2626'; msg.innerHTML=_faGate2.message; }
+                        if (btn) { btn.disabled=false; btn.textContent='Submit Request →'; btn.style.opacity='1'; }
+                        return;
+                    }
+                    if (_faGate2.gate === 'apply') {
+                        if (btn) { btn.disabled=false; btn.textContent='Submit Request →'; btn.style.opacity='1'; }
+                        resolvedMobile = '+91' + mob;
+                    } else {
+                        if (btn) { btn.disabled=false; btn.textContent='Submit Request →'; btn.style.opacity='1'; }
+                        if (m.pin_hash) {
+                            _faShowPinSection(m, 'Enter your PIN to continue');
+                        } else {
+                            const _faDc2 = await _faSetupDeviceCheck(m.id, deviceId);
+                            if (_faDc2 !== 'ok') {
+                                if (msg) {
+                                    msg.style.display='block'; msg.style.color='#dc2626';
+                                    msg.innerHTML = _faDc2 === 'mismatch'
+                                        ? 'Please complete PIN setup from the same device you used to apply for access. Contact <a href="https://t.me/tusharview" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@tusharview</a> on Telegram if you need help.'
+                                        : 'Unable to verify. Check your connection and try again.';
+                                }
+                                return;
+                            }
+                            _faShowPinSetup(m, 'Create your 4-digit PIN');
+                        }
+                        return;
+                    }
+                } else {
+                    resolvedMobile = '+91' + mob;
+                }
+            } catch(e) {
+                if (msg) { msg.style.display='block'; msg.style.color='#dc2626'; msg.textContent='Could not verify mobile. Please try again.'; }
+                if (btn) { btn.disabled=false; btn.textContent='Submit Request →'; btn.style.opacity='1'; }
+                return;
+            }
+        }
+        if (!resolvedMobile) {
+            if (msg) { msg.style.display='block'; msg.style.color='#dc2626'; msg.textContent='Could not verify your mobile number. Please try again.'; }
+            if (btn) { btn.disabled=false; btn.textContent='Submit Request →'; btn.style.opacity='1'; }
+            return;
+        }
+        if (btn) { btn.disabled=true; btn.textContent='Submitting...'; btn.style.opacity='0.7'; }
+        try {
+            const r = await _p4('/prod-submit-access-request', { mobile: resolvedMobile, name, consent_text: consentText, device_id: deviceId, device_type: deviceType });
+            if (r && r.success) {
+                if (r.member_id) localStorage.setItem('t2s_member_id', r.member_id);
+                localStorage.setItem('t2s_mobile', resolvedMobile.replace(/^\+91/, ''));
+                _faRenderPhase('pending');
+                return;
+            }
+            if (btn) { btn.disabled=false; btn.textContent='Submit Request →'; btn.style.opacity='1'; }
+            if (msg) {
+                msg.style.display='block'; msg.style.color='#dc2626';
+                if (r && r.alreadyPending) { msg.textContent='Your request is already pending. You will be notified once reviewed.'; if (r.member_id) localStorage.setItem('t2s_member_id', r.member_id); }
+                else if (r && r.rejectedCooldown) msg.textContent='Please wait 24 hours after rejection before applying again.';
+                else if (r && r.blocked) msg.innerHTML='Your account is blocked. Contact <a href="https://t.me/tusharview" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@tusharview</a> on Telegram.';
+                else if (r && r.disabled) msg.innerHTML='This account is suspended. Contact <a href="https://t.me/tusharview" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@tusharview</a> on Telegram.';
+                else if (r && r.deviceBlocked) msg.textContent='This device has been restricted. Contact @tusharview on Telegram.';
+                else if (r && r.rateLimited) msg.textContent='Too many requests from this device. Please try again later.';
+                else if (r && r.requestsDisabled) msg.textContent='Requests are temporarily paused. Please try again later.';
+                else msg.textContent='Could not submit your request. Please try again.';
+            }
+        } catch(e) {
+            if (btn) { btn.disabled=false; btn.textContent='Submit Request →'; btn.style.opacity='1'; }
+            if (msg) { msg.style.display='block'; msg.style.color='#dc2626'; msg.textContent='Could not submit your request. Please try again.'; }
+        }
+    }
 
     // --- SCROLL ANIMATION (listens on inner container, not window) ---
     document.querySelector('.app-container').addEventListener('scroll', () => {
