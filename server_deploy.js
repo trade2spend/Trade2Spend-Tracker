@@ -1270,14 +1270,22 @@ function _makeActivity(env) {
   // independent of this flag, a pre-existing Piece 1/2 fact this flag was never meant to
   // reach (see the plan's §3a for why, and the resulting dashboard behavior Tushar
   // explicitly accepted). Fails closed: a read error, or no row at all, is treated as OFF,
-  // not on — recording only ever starts from an explicit, readable 'true'.
+  // not on — recording only ever starts from an explicit, readable `true`.
+  // BUG FOUND IN PRODUCTION 2026-12-12 (post-release verification, before Codex re-review):
+  // feature_flags.value is a jsonb column — confirmed live (`pg_typeof(value)` = 'jsonb') and
+  // already treated as a real boolean elsewhere in this file (the existing
+  // free_access_requests_enabled check compares `.value === false`, line ~7468). The first
+  // version here compared against the STRING 'true' instead, so this always read as off
+  // regardless of the real value — caught via live testing (dashboard stayed at zero after a
+  // real tap test, confirmed via a direct curl to /prod-track-event, then isolated to this one
+  // line by confirming getCatalog()/getSettings() both already work against the same tables).
   let trackOn = false, trackOnAt = 0;
   async function trackingEnabled() {
     if (!env.flagTable) return true;
     if (Date.now() - trackOnAt < 5 * 60 * 1000) return trackOn;
     try {
       const rows = await env.svc(`${env.flagTable}?key=eq.activity_tracking_enabled&select=value`);
-      trackOn = !!(rows && rows[0] && rows[0].value === 'true');
+      trackOn = !!(rows && rows[0] && rows[0].value === true);
     } catch (e) { trackOn = false; }
     trackOnAt = Date.now();
     return trackOn;
