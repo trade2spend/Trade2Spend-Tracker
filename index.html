@@ -1548,8 +1548,12 @@
         }
         try {
             const did = _faGetDeviceId();
-            const mob = '+91' + (document.getElementById('fa-mobile-input')?.value || '');
-            const res = await fetch(`${_ACT_VM}/setup-pin`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ mobile: mob, device_id: did, pin: _faPinBuffer }) });
+            // BUG-020 (2026-12-13) — /setup-pin resolves the member by member_id, not mobile
+            // (confirmed against login.html's own real call and the live server.js route);
+            // this was sending `mobile` only, so memberId came back empty server-side and every
+            // setup failed with the generic "Error saving PIN" message. Matches _faVerifyPin's
+            // already-correct call shape just above.
+            const res = await fetch(`${_ACT_VM}/setup-pin`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ member_id: _faPendingMember.id, device_id: did, pin: _faPinBuffer }) });
             const d = await res.json();
             if (!d.success) {
                 const _faPinErrEl = document.getElementById('fa-pin-err');
