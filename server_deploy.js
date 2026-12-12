@@ -1,3 +1,4 @@
+// DEPLOY: T2S-PROD-20261212-004 | server.js: checkpoint piece4_telegram_cleanup (2026-12-12, Decision E 2026-12-09) — removed the dead PATCH /access-requests/:id route (used to sit near the FREE ACCESS REQUEST SYSTEM block) and, in Trading_Bot/trading_bot_v8.py, the 3 matching Telegram-callback branches (approve_req_/reject_req_/block_req_) that called it. Both were already unreachable: the checkpoint stage1_core_request_port (2026-12-05) comment above said this route was "UNCHANGED — trading_bot_v8.py calls it directly" and left it alone on that basis, but the very same 2026-12-05 change had already removed the old POST /submit-access-request route — the only thing that ever sent a Telegram button with approve_req_/reject_req_/block_req_ as its callback_data. With no button ever sent since, the 3 Python branches could never fire, and this route — their only caller — could never be reached either. Confirmed by exhaustive grep (2026-12-12) across server.js, trading_bot_v8.py, and every .html file in the project for these 3 strings as a value being sent: zero matches anywhere. Second, independent proof: the 3 branches' hardcoded x-t2s-secret: T2SMonitor2026 header predates the 2026-10-19 Finding B fix (T2S-PROD-20261019-003, below) that removed the public-key fallback from this exact route among 18 others — so even a stale pre-Dec-5 button tap would be rejected with 401 today. Free-access approve/reject/block now happens exclusively via the admin app's Requests tab (writes access_requests directly via /prod-sb) — untouched by this change. The outbound-only "new request arrived" Telegram notification (no buttons, inside POST /prod-submit-access-request) also untouched — Tushar confirmed 2026-12-12 it stays exactly as is. server.js's own handleCallback dispatcher (trade confirm/exit/SL, Admin PIN reset, live-mode toggle, kill switch) never had any approve_req_/reject_req_/block_req_ branches and is completely unaffected — this cleanup only ever existed in trading_bot_v8.py's separate Python callback handler. Codex-reviewed: checkpoint piece4_telegram_cleanup/pre (2 rounds, 1 blocker found and resolved — Decision E explicitly names this route by path in memory recorded 2026-12-09 — then withdrawn); checkpoint piece4_security_gate_check/pre (1 round, FINDING-NONE — independently confirmed this touches no other security gate: _executeSecretValid, PROD_SB_RULES, the universal OPTIONS/CORS handler, and the /track-event route immediately after the deleted block are all independently defined and unaffected); checkpoint piece4_telegram_cleanup/post (1 round — diff matches the approved plan, all 56 existing tests from Pieces 1-3 re-run and pass). Rollback: restore the deleted route block in server.js from server.js.bak_20261212_pre_piece4, and restore the 3 deleted branches in trading_bot_v8.py from trading_bot_v8.py.bak_20261212_pre_piece4.
 // DEPLOY: T2S-UAT-20261120-001 | server.js: small_batch B4 — UAT-ONLY: /uat-admin-sb access_requests PATCH by id now also accepts block_reason 'removed' (admin Members → Remove access marks the newest approved request; owner-approved 20 Nov). The device-filtered PATCH rule is unchanged (still 'device' only). No other change; prod routes untouched. Rollback: restore the previous server_deploy.js (live copy saved before this release).
 // DEPLOY: T2S-UAT-20261117-001 | server.js: activity_stage4 — UAT-ONLY: /uat-admin-sb may call two READ-ONLY UAT DB functions for the admin Activity screen: rpc/activity_overview {p_days 1|7|15} and rpc/activity_list {p_metric, p_days, p_key?} (strict shapes; functions locked from the public key; needs UAT/sql/20261117_activity_screen.sql). No table access added. Prod routes unchanged. Rollback: remove the two 'rpc/activity_*' entries from _UAT_ADMIN_RULES.
 // DEPLOY: T2S-UAT-20261115-001 | server.js: stage3b — UAT-ONLY: (1) checkpoint session_24h: /uat-setup-pin and /uat-verify-pin count only sessions used in the last 24h toward the 2-device limit (initial check + recheck, both routes, via _uatFreshActiveSessions); this member's older (or no-timestamp) is_active rows are marked inactive first (best effort), also after a normal login on an already-registered device. (2) /uat-activity-status adds reapply_days (setting reapply_quick_days, default 30). Prod routes unchanged. Rollback: restore server.js.bak_20261115_pre_stage3b.
@@ -5979,7 +5980,9 @@ const server = http.createServer(async (req, res) => {
   // project (confirmed by exhaustive grep); the admin review UI reads/writes
   // access_requests directly via Supabase, not through this route. The sibling
   // PATCH /access-requests/:id route (used only by trading_bot_v8.py, localhost-only)
-  // is untouched. Rollback: restore the GET block (see server.js.bak before this
+  // was removed later, in checkpoint piece4_telegram_cleanup (2026-12-12) — see
+  // that checkpoint's note near where the route used to sit, below.
+  // Rollback: restore the GET block (see server.js.bak before this
   // checkpoint) and the _DISABLE_ACCESS_REQUESTS_GET constant.
 
   // Storage status — GET /storage-status
@@ -6748,56 +6751,10 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
   // already true can still submit; the admin Requests tab simply won't show anything
   // inconsistent since approval only ever sets free_access=true, already true stays true).
   //
-  // PATCH /access-requests/:id below is UNCHANGED — trading_bot_v8.py calls it directly
-  // (3 call sites, Trading_Bot/trading_bot_v8.py:832,850,865) and nothing in this checkpoint
-  // depends on or conflicts with it. The new admin Requests tab writes access_requests
-  // directly via /prod-sb instead of this route.
-
-  // Update access request (admin) — PATCH /access-requests/:id
-  if (req.method === 'PATCH' && urlPath.startsWith('/access-requests/')) {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Content-Type', 'application/json');
-    const secret = req.headers['x-t2s-secret'];
-    if (!_executeSecretValid(secret)) {
-      res.writeHead(401); res.end(JSON.stringify({ ok: false, error: 'Unauthorized' })); return;
-    }
-    const requestId = urlPath.slice('/access-requests/'.length);
-    let rawBody = '';
-    req.on('data', c => rawBody += c);
-    req.on('end', async () => {
-      try {
-        const { action } = JSON.parse(rawBody || '{}');
-        if (!['approve', 'reject', 'block'].includes(action)) { res.writeHead(400); res.end(JSON.stringify({ ok: false, error: 'action must be approve|reject|block' })); return; }
-
-        const reqs = await sbFetch(`access_requests?id=eq.${requestId}&select=id,member_id,status`, { method: 'GET' });
-        if (!reqs || !reqs.length) { res.writeHead(404); res.end(JSON.stringify({ ok: false, error: 'Request not found' })); return; }
-        const memberId = reqs[0].member_id;
-
-        const members = await sbFetch(`members?id=eq.${memberId}&select=id,name,mobile`, { method: 'GET' });
-        const memberName = members && members[0] ? (members[0].name || members[0].mobile || 'Member') : 'Member';
-
-        const now = new Date().toISOString();
-        if (action === 'approve') {
-          await sbFetch(`access_requests?id=eq.${requestId}`, { method: 'PATCH', body: JSON.stringify({ status: 'approved', reviewed_at: now }) });
-          await sbFetch(`members?id=eq.${memberId}`, { method: 'PATCH', body: JSON.stringify({ free_access: true, free_access_granted_at: now }) });
-          sendPushToMember(memberId, { title: '🎉 Free Access Approved!', body: 'Your request has been approved. You now have premium access.', url: 'https://app.trade2spend.com/#updates' }).catch(() => {});
-        } else if (action === 'reject') {
-          const countRes = await sbFetch(`access_requests?member_id=eq.${memberId}&select=rejection_count&order=created_at.desc&limit=1`, { method: 'GET' });
-          const prevCount = countRes && countRes[0] ? (countRes[0].rejection_count || 0) : 0;
-          await sbFetch(`access_requests?id=eq.${requestId}`, { method: 'PATCH', body: JSON.stringify({ status: 'rejected', reviewed_at: now, last_rejected_at: now, rejection_count: prevCount + 1 }) });
-        } else if (action === 'block') {
-          await sbFetch(`access_requests?id=eq.${requestId}`, { method: 'PATCH', body: JSON.stringify({ status: 'blocked', block_reason: 'admin', reviewed_at: now }) });
-          await sbFetch(`members?id=eq.${memberId}`, { method: 'PATCH', body: JSON.stringify({ free_access: false, free_access_blocked: true }) });
-        }
-
-        res.writeHead(200); res.end(JSON.stringify({ ok: true, action, member_name: memberName }));
-      } catch (e) {
-        console.error('/access-requests PATCH error:', e.message);
-        res.writeHead(500); res.end(JSON.stringify({ ok: false, error: e.message }));
-      }
-    });
-    return;
-  }
+  // checkpoint piece4_telegram_cleanup (2026-12-12) — the PATCH /access-requests/:id route
+  // that used to sit here, and its only caller (3 Telegram-callback branches in
+  // Trading_Bot/trading_bot_v8.py), are both removed as dead code. Full reasoning and
+  // rollback: see the DEPLOY: T2S-PROD-20261212-004 entry at the top of this file.
 
   // Track analytics events — POST /track-event
   if (req.method === 'POST' && urlPath === '/track-event') {
@@ -7378,10 +7335,14 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
   // POST /submit-access-request (zero real callers anywhere in the project — confirmed by
   // exhaustive grep across index.html/login.html/Trading_Bot/index.html/trading_bot_v8.py
   // before removal below) with the single, already-tested canonical submission flow. The
-  // old PATCH /access-requests/:id route and its Telegram-callback (handleCallback) are
-  // deliberately NOT touched by this checkpoint — trading_bot_v8.py calls that route
-  // directly (3 call sites) and nothing here depends on or conflicts with it; the new
-  // in-app admin Requests tab writes access_requests directly via /prod-sb instead.
+  // old PATCH /access-requests/:id route and its Telegram-callback (trading_bot_v8.py's
+  // own handle_callback, not server.js's unrelated function of the same name) were left
+  // alone by this checkpoint at the time — later found, in checkpoint piece4_telegram_cleanup
+  // (2026-12-12), to have been made unreachable by this very checkpoint's own removal of the
+  // old POST /submit-access-request route two paragraphs up (that was the only thing that
+  // ever sent the Telegram button these callbacks listened for). Both are now deleted — see
+  // that checkpoint's note where the PATCH route used to sit. The in-app admin Requests tab
+  // writes access_requests directly via /prod-sb instead, unaffected by either change.
   const _PROD_P4_ROUTES = ['/prod-resolve-member', '/prod-lock-status', '/prod-access-request-status', '/prod-submit-access-request', '/prod-audit-event'];
   if (req.method === 'OPTIONS' && _PROD_P4_ROUTES.includes(urlPath)) {
     res.writeHead(204, { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type' });
