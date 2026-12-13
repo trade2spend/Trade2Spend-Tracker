@@ -534,7 +534,7 @@
             <div class="tab" onclick="switchTab('updates', this)">Updates</div>
             <div class="tab" onclick="switchTab('performance', this)">Performance</div>
             <div class="tab" onclick="switchTab('learning', this)">Learning</div>
-            <div class="tab" onclick="switchTab('about', this)">About</div>
+            <div class="tab" onclick="switchTab('about', this)">Settings</div>
         </div>
         <!-- Live Banner Ticker — filled by renderLiveTicker(); click opens t.me/tusharview -->
         <div id="live-ticker-wrap" onclick="window.open('https://t.me/tusharview','_blank')">
@@ -747,6 +747,17 @@
 
     <!-- ABOUT TAB -->
     <div id="about" class="content-section">
+        <!-- checkpoint prod_about_settings_port (2026-12-13) — moved to be the FIRST element
+             inside #about's own container, matching UAT's actual layout (UAT/uat.html:772-776).
+             The Dec 10 comment that used to sit here claimed this card was already placed to
+             match UAT "as the LAST element" — that was incorrect; UAT has it first. Must stay
+             inside this exact container — a past incident in this project happened from a new
+             card landing just outside a tab's own container and rendering on every tab at once. -->
+        <div style="background:var(--card-bg);padding:24px;border-radius:12px;border:1px solid var(--border);margin-bottom:12px;">
+            <p style="font-size:0.7rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.08em;margin-bottom:10px;">Manage Devices</p>
+            <p style="font-size:0.78rem;color:var(--text-muted);margin-bottom:14px;">Devices currently logged into your account. Remove any you don't recognize or no longer use.</p>
+            <div id="manage-devices-list"><p style="font-size:0.78rem;color:var(--text-muted);">Loading…</p></div>
+        </div>
         <div style="background:var(--card-bg);padding:24px;border-radius:12px;border:1px solid var(--border);margin-bottom:12px;">
             <div style="display:flex;gap:14px;align-items:center;margin-bottom:16px;">
                 <img src="logo.png" style="width:46px;height:46px;border-radius:10px;" alt="Logo">
@@ -775,17 +786,6 @@
 
             <a href="https://t.me/tusharview" class="btn-primary" style="text-align:center;">Join Premium → Message @tusharview</a>
             <a href="https://t.me/trade2spend" class="btn-secondary" style="text-align:center;">Free Telegram Channel @trade2spend</a>
-        </div>
-
-        <!-- checkpoint piece2_manage_devices (2026-12-10) — placed as the LAST element
-             inside #about's own container, as its own separate card (sibling to the one
-             above), same placement UAT uses. Must stay inside this exact container — a
-             past incident in this project happened from a new card landing just outside
-             a tab's own container and rendering on every tab at once. -->
-        <div style="background:var(--card-bg);padding:24px;border-radius:12px;border:1px solid var(--border);">
-            <p style="font-size:0.7rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.08em;margin-bottom:10px;">Manage Devices</p>
-            <p style="font-size:0.78rem;color:var(--text-muted);margin-bottom:14px;">Devices currently logged into your account. Remove any you don't recognize or no longer use.</p>
-            <div id="manage-devices-list"><p style="font-size:0.78rem;color:var(--text-muted);">Loading…</p></div>
         </div>
     </div>
 
@@ -1087,7 +1087,7 @@
         if (!direction) return '';
         return `${direction} `;
     }
-    const _TAB_LABELS = { markets:'Markets', trades:'Trade Alert', performance:'Performance', updates:'Updates', learning:'Learning', about:'About' };
+    const _TAB_LABELS = { markets:'Markets', trades:'Trade Alert', performance:'Performance', updates:'Updates', learning:'Learning', about:'Settings' };
     function setTabBadge(tabKey, count) {
         const tabEl = document.querySelector(`.tab[onclick*="'${tabKey}'"]`);
         if (!tabEl) return;
