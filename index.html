@@ -5962,6 +5962,48 @@
             if (Date.now() - last > IDLE_MS) { clearInterval(_heartbeat); window.location.href = 'login.html'; }
         }, 60000);
         window.addEventListener('beforeunload', () => clearInterval(_heartbeat));
+        // checkpoint piece10_removed_device_logout (2026-12-13) — a removed device (Manage
+        // Devices sets its sessions row is_active=false) has no live signal today: the
+        // websocket above only subscribes to posts, and _pingLastActive's PATCH above is
+        // filtered on is_active=eq.true so it silently matches zero rows once removed, never
+        // noticing. Narrow port of UAT's original sesscheck (uat.html's _sessReadSelf/
+        // _sessSelfCheck) — the device-removed case only, checked on focus/visibility-return
+        // only (Tushar's explicit choice, no periodic timer). Clears the SAME keys logout()
+        // clears before redirecting — required, not optional: login.html's own init() bounces
+        // straight back to the app if t2s_member_id/t2s_mobile are still present and under 24h
+        // old, so leaving them in place here would create an infinite redirect loop.
+        async function _sessReadSelf() {
+            // Codex round 1 finding (checkpoint piece10_removed_device_logout) — these two
+            // guards were dropped during the narrow-port and needed restoring: a free/limited
+            // visitor (_faContinueLimited()) can retain an old t2s_member_id/t2s_member_token
+            // from a prior real session without those keys ever being cleared, so without this
+            // guard a focus/visibility check could wrongly read a stranger's/stale session row
+            // for someone who isn't actually logged in right now. Matches UAT's own real
+            // _sessReadSelf() exactly (uat.html).
+            if (localStorage.getItem('t2s_mode') === 'free') return null;
+            if (localStorage.getItem('t2s_request_pending') === '1') return null;
+            const mid = localStorage.getItem('t2s_member_id');
+            const did = localStorage.getItem('t2s_device_id');
+            if (!mid || !did || !localStorage.getItem('t2s_member_token')) return null;
+            try {
+                const rows = await _memberSbCall(`sessions?member_id=eq.${mid}&device_id=eq.${encodeURIComponent(did)}&select=is_active`, 'GET');
+                return (Array.isArray(rows) && rows.length && rows.every(r => r && r.is_active === false)) ? 'out' : null;
+            } catch (_) { return null; } // never log out on a failed check
+        }
+        let _sessCheckBusy = false;
+        async function _sessSelfCheck() {
+            if (_sessCheckBusy) return;
+            _sessCheckBusy = true;
+            try {
+                if (await _sessReadSelf() === 'out') {
+                    ['t2s_member_id','t2s_mobile','t2s_last_login','t2s_mode','t2s_lock_until','t2s_last_active','t2s_member_token','t2s_alerts_html'].forEach(k=>localStorage.removeItem(k));
+                    localStorage.setItem('t2s_logout_reason', 'device_removed');
+                    window.location.href = 'login.html';
+                }
+            } finally { _sessCheckBusy = false; }
+        }
+        document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') _sessSelfCheck(); });
+        window.addEventListener('focus', () => _sessSelfCheck());
         const startTab = localStorage.getItem('t2s_start_tab');
         const lastTab  = localStorage.getItem('t2s_last_tab');
         const restoreTab = startTab || lastTab;
