@@ -1345,6 +1345,28 @@
         } catch(e) { return null; }
     }
 
+    // checkpoint piece7_block24h_port (2026-12-13) — ported from UAT's uat.html
+    // (_uatAppBlocked/_showAppBlocked) verbatim. Read-only, no login required — checked once
+    // at app init, only in free/limited mode (see init()'s one call site). Fails open on any
+    // network/parse error (matches UAT exactly): this is a convenience/abuse-mitigation check,
+    // not a security boundary — a failed check only ever falls back to ordinary free/limited
+    // browsing, never grants anything extra.
+    async function _appBlocked() {
+        try {
+            const did = _faGetDeviceId();
+            const res = await fetch(_MEMBER_SB_PROXY, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: null, path: `device_blocks?device_id=eq.${encodeURIComponent(did)}&scope=eq.app&select=blocked_until`, method: 'GET' }) });
+            const rows = await res.json();
+            const now = Date.now();
+            return Array.isArray(rows) && rows.some(b => !b.blocked_until || new Date(b.blocked_until).getTime() > now);
+        } catch(e) { return false; }
+    }
+    function _showAppBlocked() {
+        const o = document.createElement('div');
+        o.style.cssText = 'position:fixed;inset:0;z-index:100000;background:#f6f3ee;display:flex;align-items:center;justify-content:center;padding:24px;font-family:inherit;';
+        o.innerHTML = '<div style="max-width:340px;text-align:center;"><div style="font-size:2rem;margin-bottom:10px;">🚫</div><div style="font-size:1rem;font-weight:700;color:#1a2030;margin-bottom:8px;">Access not available</div><div style="font-size:0.85rem;color:#6b7280;">Contact <a href="https://t.me/tusharview" style="color:#4a2a78;font-weight:700;">@tusharview</a></div></div>';
+        document.body.appendChild(o);
+    }
+
     function showGoldenOpportunityScreen() {
         document.getElementById('goldenOpportunityOverlay').style.display = 'flex';
         _trackEvent('button_click', { button: 'request_access_golden' });
@@ -5856,6 +5878,10 @@
         if(mode !== 'free' && !memberId){
             window.location.href='login.html'; return;
         }
+        // checkpoint piece7_block24h_port (2026-12-13) — checked first, before anything else
+        // loads: a device with an active 24-hour "app" block cannot use limited mode. Ported
+        // from UAT's uat.html verbatim (same call shape/condition, same sole call site).
+        if (mode === 'free' && await _appBlocked()) { _showAppBlocked(); return; }
         if(mode !== 'free' && memberId){
             if(Date.now()-lastLogin >= SESSION_24H){
                 window.location.href='login.html'; return;
