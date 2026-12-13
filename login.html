@@ -307,6 +307,7 @@ html,body{height:100%;font-family:'Plus Jakarta Sans',sans-serif;overflow:hidden
     <div class="form-card">
       <button onclick="showScreen('screen-mobile')" style="background:none;border:none;font-size:0.88rem;font-weight:700;color:var(--primary);cursor:pointer;padding:0 0 14px;font-family:inherit;">← Back</button>
       <div id="intro-inact-msg" style="display:none;background:#fffbeb;border:1px solid #f59e0b;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:0.8rem;font-weight:600;color:#92400e;line-height:1.5;"></div>
+      <div id="intro-inact-line" style="font-size:0.74rem;color:#92400e;line-height:1.5;margin-bottom:10px;"></div>
       <div class="form-title">Apply for Limited Access</div>
       <div class="form-sub">We'll review your request and approve it manually</div>
       <div style="background:var(--card-alt,#f3f0f8);border-radius:12px;padding:14px;margin:14px 0 18px;font-size:0.82rem;line-height:1.8;color:inherit;">
@@ -373,7 +374,53 @@ async function _p4(path,body){
     return await res.json();
   }catch(e){return null;}
 }
-function _introContinue(){showScreen('screen-register');}
+// checkpoint piece11_inactivity_notice (2026-12-13) — ported from UAT's login_uat.html
+// (_actMd/_inactRemovedText/_introInactive/_quickReapplySet/_actLoadStatus), UAT's own
+// localStorage key prefix swapped for Production's own, matching every prior piece's pattern.
+// Numbers/activity list come from the server (/prod-activity-status, already live); until that
+// call returns, the static placeholder markup already in the page is shown as-is.
+let _actRemoveDays=5,_actReapplyDays=30;
+function _actMd(n){return `${n} market day${n===1?'':'s'}`;}
+function _inactRemovedText(){return `Your access was removed after ${_actMd(_actRemoveDays)} without activity.`;}
+function _introInactive(on){
+  const msg=document.getElementById('intro-inact-msg'),btn=document.getElementById('intro-continue-btn');
+  if(msg){if(on){msg.textContent=_inactRemovedText()+' You can apply again below.';msg.style.display='block';}else{msg.style.display='none';}}
+  if(btn)btn.textContent=on?'Apply again →':'Continue →';
+}
+let _quickReapply=null;
+function _quickReapplySet(req){
+  _quickReapply=null;
+  if(req&&req.reviewed_at&&typeof req.name==='string'&&req.name.trim()){
+    const age=(Date.now()-new Date(req.reviewed_at).getTime())/86400000;
+    if(age>=0&&age<=_actReapplyDays)_quickReapply={name:req.name.trim().slice(0,60)};
+  }
+  const lbl=document.getElementById('reg-name-label'),inp=document.getElementById('reg-name-input');
+  if(lbl)lbl.style.display=_quickReapply?'none':'';
+  if(inp)inp.style.display=_quickReapply?'none':'';
+}
+function _actEsc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+(function _actLoadStatus(){
+  fetch('https://api.trade2spend.com/prod-activity-status',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(r=>r.ok?r.json():null).then(j=>{
+    if(!j)return;
+    if(Number.isInteger(j.remove_days)&&j.remove_days>0)_actRemoveDays=j.remove_days;
+    if(Number.isInteger(j.reapply_days)&&j.reapply_days>0)_actReapplyDays=j.reapply_days;
+    const line=document.getElementById('intro-inact-line');if(!line)return;
+    const list=(Array.isArray(j.activities)?j.activities:[]).filter(x=>typeof x==='string'&&x).map(_actEsc);
+    let html=`⚠️ Removed after ${_actMd(_actRemoveDays)} without activity (weekends and market holidays don't count)`;
+    if(list.length&&list.length<=3)html+=` — to stay active: ${list.join(', ')}. Opening the app or scrolling does not count.`;
+    else if(list.length)html+=` — to stay active: ${list.slice(0,3).join(', ')}<span id="intro-inact-rest" style="display:none;">, ${list.slice(3).join(', ')}. Opening the app or scrolling does not count.</span> <a href="#" onclick="event.preventDefault();var r=document.getElementById('intro-inact-rest');if(r)r.style.display='inline';this.remove();" style="color:#4a2a78;font-weight:700;text-decoration:underline;white-space:nowrap;">…more</a>`;
+    line.innerHTML=html;
+    const m=document.getElementById('intro-inact-msg');if(m&&m.style.display==='block')m.textContent=_inactRemovedText()+' You can apply again below.';
+  }).catch(()=>{});
+})();
+function _introContinue(){
+  if(_quickReapply){
+    const inp=document.getElementById('reg-name-input');if(inp)inp.value=_quickReapply.name;
+    if(typeof _checkRegEnable==='function')_checkRegEnable();
+    showScreen('screen-register');return;
+  }
+  showScreen('screen-register');
+}
 function _checkRegEnable(){const n=(document.getElementById('reg-name-input')?.value||'').trim();const c=document.getElementById('reg-consent-check')?.checked;const btn=document.getElementById('reg-submit-btn');if(btn){btn.disabled=!(n&&c);btn.style.opacity=(n&&c)?'1':'0.5';}}
 function continuePendingAsLimited(){localStorage.setItem('t2s_mode','free');window.location.href=MAIN_APP_URL;}
 async function submitRegistration(){
@@ -562,7 +609,7 @@ async function checkMobile(){
     // UAT's login_uat.html behavior (member.exists===false → screen-intro). Previously this
     // was always a dead end ("not registered, contact @tusharview") — intentional change, the
     // whole point of this checkpoint.
-    if(!d.exists){showLoading(false);document.getElementById('mobile-btn').disabled=false;_openApplyScreen(inp,null);return;}
+    if(!d.exists){showLoading(false);document.getElementById('mobile-btn').disabled=false;_introInactive(false);_quickReapplySet(null);_openApplyScreen(inp,null);return;}
     if(d.disabled){errEl.textContent='Your account is suspended. Contact @tusharview on Telegram.';errEl.classList.add('show');showLoading(false);document.getElementById('mobile-btn').disabled=false;return;}
     // checkpoint stage1_core_request_port (2026-12-05) — additional lookup, ADDITIVE only:
     // /check-mobile above is untouched and still gates exists/disabled/hasPin exactly as
@@ -590,7 +637,16 @@ async function checkMobile(){
         errEl.textContent='Your account is blocked. Contact @tusharview on Telegram.';errEl.classList.add('show');showLoading(false);document.getElementById('mobile-btn').disabled=false;return;
       }
       showLoading(false);document.getElementById('mobile-btn').disabled=false;
-      _openApplyScreen(inp,reqStatus==='rejected'?'Your previous request was not approved. You may apply again.':null);
+      // checkpoint piece11_inactivity_notice (2026-12-13) — ported from UAT's login_uat.html
+      // (checkpoint small_batch B4): distinguishes block_reason 'inactivity' (specific wording,
+      // via _introInactive's own #intro-inact-msg write) from 'removed' (admin action, neutral
+      // wording) — both get the quick-reapply name-skip, neither did before this piece.
+      const _isInactivityRemoved=reqStatus==='blocked'&&latestReq.block_reason==='inactivity';
+      const _isAdminRemoved=reqStatus==='blocked'&&latestReq.block_reason==='removed';
+      _introInactive(_isInactivityRemoved);
+      _quickReapplySet(_isInactivityRemoved||_isAdminRemoved?latestReq:null);
+      const _applyMsg=_isInactivityRemoved?null:_isAdminRemoved?'Your access was removed. Tap Continue to apply again.':(reqStatus==='rejected'?'Your previous request was not approved. You may apply again.':null);
+      _openApplyScreen(inp,_applyMsg);
       return;
     }
     currentMobile=mobile;currentMember={id:d.memberId,tier,freeAccess};localStorage.setItem('t2s_mobile',inp);localStorage.setItem('t2s_member_id',d.memberId);showLoading(false);
@@ -820,6 +876,11 @@ if(_logoutReason==='device_removed'){
   localStorage.removeItem('t2s_logout_reason');
   const _rEl=document.getElementById('mobile-err');
   if(_rEl){_rEl.textContent='This device was removed from your account. Please log in again.';_rEl.classList.add('show');}
+}else if(_logoutReason==='inactivity'){
+  // checkpoint piece11_inactivity_notice (2026-12-13)
+  localStorage.removeItem('t2s_logout_reason');
+  const _nEl=document.getElementById('mobile-err');
+  if(_nEl){_nEl.textContent='Your access was removed after inactivity. Enter your number to apply again.';_nEl.classList.add('show');}
 }
 
 let deferredInstall=null;
