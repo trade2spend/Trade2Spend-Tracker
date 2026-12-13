@@ -2987,7 +2987,7 @@ async function _mdLoadDevices(memberId){
     // Codex 2026-11-15: a device not seen within the auto-logout time is logged out the moment it
     // opens again, so it is not shown as logged in. Minutes from the database setting (default 120).
     const [r, st] = await Promise.all([
-      sbFetch(`sessions?member_id=eq.${memberId}&is_active=eq.true&select=device_type,last_active&order=last_active.desc.nullslast`, { method: 'GET' }),
+      sbFetch(`sessions?member_id=eq.${memberId}&is_active=eq.true&select=device_id,device_type,last_active&order=last_active.desc.nullslast`, { method: 'GET' }),
       sbFetch('activity_settings?key=eq.idle_logout_minutes&select=value', { method: 'GET' }).catch(() => [])
     ]);
     rows = r;
@@ -2999,8 +2999,104 @@ async function _mdLoadDevices(memberId){
   const open = Array.isArray(rows) ? rows : [];
   const live = open.filter(x => x && Date.now() - Date.parse(x.last_active) <= Math.min(idleMin, 1440) * 60000);
   if (!live.length) { b.textContent = 'Not logged in on any device'; showBtn(open.length ? 'old' : null); return; }
-  b.innerHTML = live.map(r => `<div style="color:var(--text);margin-bottom:3px;">${r.device_type === 'mobile' ? '📱 Mobile' : '💻 Computer'} <span style="color:var(--muted);">· last seen ${esc(_mdAgo(r.last_active))}</span></div>`).join('');
+  // checkpoint gap2_admin_device_block (2026-11-30) — per-device block state, reusing the
+  // existing device_blocks.GET:true admin rule (no new server permission) and the same
+  // "live vs. expired" interpretation blockDevice24h()/loadBlockedDevices() already use
+  // (admin_uat.html:2244, 2267) — not a new rule, the same existing logic at a new call site.
+  const _devIds = live.map(r => r.device_id).filter(d => typeof d === 'string' && d);
+  let _blockedSet = new Set();
+  if (_devIds.length) {
+    try {
+      const _blocks = await sbGet(`device_blocks?device_id=in.(${_devIds.join(',')})&select=device_id,blocked_until`);
+      const now = Date.now();
+      (_blocks || []).forEach(bl => { if (!bl.blocked_until || Date.parse(bl.blocked_until) > now) _blockedSet.add(bl.device_id); });
+    } catch (e) { /* best-effort — a failed read just shows no block indicator, never blocks the list from rendering */ }
+  }
+  b.innerHTML = live.map(r => {
+    const isBlocked = _blockedSet.has(r.device_id);
+    const actionBtn = isBlocked
+      ? `<button onclick="unblockDevice('${esc(r.device_id)}')" style="font-size:10px;font-weight:700;padding:3px 8px;border:none;border-radius:7px;background:#059669;color:#fff;cursor:pointer;font-family:'Space Grotesk',sans-serif;">🔓 Unblock</button>`
+      : `<button onclick="blockMemberDevice('${memberId}','${esc(r.device_id)}')" style="font-size:10px;font-weight:700;padding:3px 8px;border:none;border-radius:7px;background:#dc2626;color:#fff;cursor:pointer;font-family:'Space Grotesk',sans-serif;">📵 Block</button>`;
+    return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+      <div style="min-width:0;">
+        <div style="color:var(--text);">${r.device_type === 'mobile' ? '📱 Mobile' : '💻 Computer'} <span style="color:var(--muted);">· last seen ${esc(_mdAgo(r.last_active))}</span>${isBlocked ? ' <span style="color:#dc2626;font-weight:700;">· Blocked</span>' : ''}</div>
+        <div style="font-size:10px;color:var(--muted2);word-break:break-all;">${esc(r.device_id || '')}</div>
+      </div>
+      ${actionBtn}
+    </div>`;
+  }).join('');
   showBtn('all');
+}
+
+// checkpoint gap2_admin_device_block (2026-11-30) — block ONE specific device
+// belonging to an APPROVED member, as opposed to the existing member-wide
+// handlePinReset()/_mgLogoutDevices() or the pre-approval blockDeviceDirect()/
+// blockDevice24h(). Final, Codex-reviewed design (2 review rounds, both findings
+// resolved — see t2s_review/packages/priorityb_gap2_admin_device_block_pre_20261130.md):
+//
+// Step order matters and is NOT arbitrary: the sessions PATCH (step 1) runs FIRST
+// because it is the only server-side evidence this exact device_id genuinely
+// belongs to this exact member — device_blocks has no member_id column at all, so
+// creating that row before confirming ownership could block a device that
+// actually belongs to someone else. A zero-row PATCH result means ownership could
+// not be confirmed, and the function stops there — no device_blocks row is ever
+// written in that case.
+//
+// Uses sbFetch() directly, NOT sbPatch() — sbPatch() always sends
+// Prefer: return=minimal, which would make Supabase return no row at all, leaving
+// nothing for this function (or the server's own Gap-1-style revoke hook) to
+// confirm was actually updated. With no Prefer header, the server's own existing
+// fallback (return=representation) applies automatically.
+async function blockMemberDevice(memberId, deviceId) {
+  if (!confirm('Block this device?\n\nIt will be logged out immediately and will not be able to log in again until unblocked.')) return;
+  let rows;
+  try {
+    rows = await sbFetch(`sessions?member_id=eq.${memberId}&device_id=eq.${encodeURIComponent(deviceId)}`,
+      { method: 'PATCH', body: JSON.stringify({ is_active: false }) }); // no Prefer header — see note above
+  } catch (e) {
+    showToast('❌ Could not block device — nothing changed. Try again.');
+    return;
+  }
+  if (!Array.isArray(rows) || !rows.length) {
+    showToast('❌ Could not confirm this device belongs to this member — no block was created. Refresh and try again.');
+    return;
+  }
+  // Ownership confirmed; this device's session (if any) was just deactivated and
+  // Gap 1's revoke hook already fired server-side as part of that same PATCH.
+  try {
+    await sbPost('device_blocks', { device_id: deviceId, reason: 'Blocked by admin (member device)' });
+    showToast('✓ Device fully blocked — its current session has also been ended.');
+  } catch (e) {
+    if (String(e.message || '').includes('proxy 409')) {
+      // UNIQUE(device_id) conflict — a row already exists. Don't assume it's a
+      // live block (an expired blockDevice24h() row would still occupy the slot
+      // while no longer actually blocking anything) — check before claiming success.
+      let existing = [];
+      try { existing = await sbGet(`device_blocks?device_id=eq.${encodeURIComponent(deviceId)}&select=blocked_until`); } catch (e2) { existing = []; }
+      const isLive = existing.length && (existing[0].blocked_until === null || Date.parse(existing[0].blocked_until) > Date.now());
+      if (isLive) {
+        showToast('✓ Device fully blocked — its current session has also been ended.');
+      } else {
+        // Stale/expired row occupying the slot — replace it, same delete-then-insert
+        // pattern blockDevice24h() already uses today (admin_uat.html, "replace an
+        // expired / requests-only row").
+        try {
+          await sbDelete(`device_blocks?device_id=eq.${encodeURIComponent(deviceId)}`);
+          await sbPost('device_blocks', { device_id: deviceId, reason: 'Blocked by admin (member device)' });
+          showToast('✓ Device fully blocked — its current session has also been ended.');
+        } catch (e3) {
+          showToast('⚠ The device\'s current session was ended, but an old, expired block record could not be replaced with a permanent one yet. Tap Block again to retry.');
+          _mdLoadDevices(memberId);
+          return;
+        }
+      }
+    } else {
+      showToast('⚠ The device\'s current session was ended, but future logins could not be blocked yet. Tap Block again to retry — the session has already been handled.');
+      _mdLoadDevices(memberId);
+      return;
+    }
+  }
+  _mdLoadDevices(memberId);
 }
 
 function closeDetail(){
