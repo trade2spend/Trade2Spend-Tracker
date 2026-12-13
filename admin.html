@@ -1598,19 +1598,20 @@ html,body{background:var(--bg);color:var(--text);font-family:'Space Grotesk',san
   <!-- ACTIVITY (checkpoint piece3_activity_tracking, 2026-12-11 — ported from UAT's activity_stage4
        screen, admin_uat.html. Tracking + removal enforcement stay off on Production; this screen
        only reads and displays whatever the on/off switch allows — see server.js's trackingEnabled().
-       The "Block 24h" action on unusual-activity rows is deliberately NOT ported: Production has no
-       blockDevice24h() yet (the 24h activity-abuse device block is its own already-flagged later
-       stage, per this file's own pre-existing Devices-tab comment) — porting it would mean building
-       a new enforcement mechanism, not a straight port. -->
+       The "Block 24h" action on unusual-activity rows was ported in checkpoint piece7_block24h_port
+       (2026-12-13) — see blockDevice24h()/_actBlock() and the canBlock constant below. -->
   <div id="fa-panel-activity" style="display:none;">
     <div id="act-root"></div>
   </div>
 
-  <!-- DEVICES (request-abuse blocking only — the 24h activity-abuse block is a later stage) -->
+  <!-- DEVICES (checkpoint piece7_block24h_port, 2026-12-13 — widened to show both block
+       kinds: a permanent admin "can't submit requests" block, and a temporary 24h "can't
+       browse or submit requests" abuse block from the Activity screen. Unblock clears
+       whichever block(s) that device has, matching UAT's own unscoped design.) -->
   <div id="fa-panel-devices" style="display:none;">
     <div class="card">
       <div class="card-title"><span class="card-title-dot"></span>Blocked Devices</div>
-      <div style="font-size:11px;color:var(--muted2);margin-bottom:8px;">Devices blocked from submitting access requests. Unblocking lets the owner apply again.</div>
+      <div style="font-size:11px;color:var(--muted2);margin-bottom:8px;">Devices blocked from submitting access requests, or temporarily blocked for 24 hours after unusual activity. Unblocking lifts every block on that device.</div>
       <div id="fa-devices-list" style="font-size:13px;color:var(--muted);text-align:center;padding:16px 0;">Loading…</div>
     </div>
   </div>
@@ -1916,10 +1917,10 @@ function renderMemberList(members){
 // same access_requests/device_blocks/members field shapes — only the transport differs
 // (sbGet/sbPatch/sbPost/sbDelete here go through /prod-sb with the admin token, same as
 // every other call in this file, instead of UAT's /uat-admin-sb). Deliberately excludes:
-// the Activity-screen convenience wrappers (_actApprove/_actBlock), the 24h activity-abuse
-// device block (blockDevice24h, scope:'app'), the device-history "multiple requests from
-// this device" warning, and the inactivity re-apply tag — all later-stage or UAT-polish
-// items, not part of this port.
+// the device-history "multiple requests from this device" warning, and the inactivity
+// re-apply tag — later-stage/UAT-polish items, not part of this port. (`_actBlock` and
+// `blockDevice24h`, listed here as excluded when this comment was written, were ported
+// separately in checkpoint piece7_block24h_port, 2026-12-13 — see that checkpoint's code.)
 let _faReqGen = 0, _faReqFilter = 'pending';
 // checkpoint phase1_live_bugs_fix (2026-12-06) — ported from UAT's independent badge-refresh
 // pattern in actionRequestDirect/blockDeviceDirect. loadAccessRequests() only updates
@@ -1967,9 +1968,9 @@ function showFaSubTab(tab) {
 // every other admin call in this file. Inactivity is counted in FULL MARKET DAYS (weekends and
 // NSE holidays skipped, start day never counted), the same way the (currently held-off) removal
 // check would count it. All member text is escaped with _actEsc (quotes too); only checked ids
-// go into onclick. Deliberately NOT ported from UAT: the "Block 24h" action on unusual-activity
-// rows — Production has no blockDevice24h() yet (a separately flagged later stage), so canBlock
-// always stays false here and no Block button is ever rendered.
+// go into onclick. The "Block 24h" action on unusual-activity rows (ported in checkpoint
+// piece7_block24h_port, 2026-12-13) is defined further down, alongside the row renderer that
+// uses it.
 let _actDays = 7, _actGen = 0, _actListGen = 0, _actData = null;
 const _ACT_DEV_OK = /^[A-Za-z0-9_-]{1,100}$/;
 const _ACT_KEY_OK = /^[A-Za-z0-9_:-]{1,100}$/;
@@ -2210,9 +2211,9 @@ async function _actOpenList(metric, key, title) {
         retention_approved: 'Approved', post_opened: 'Opened', post_liked: 'Liked', post_shared: 'Last share', unusual: 'Busiest hour' };
     const whenLabel = /^inactive_|^retention_active$/.test(metric) ? 'Last real action' : /^journey_/.test(metric) ? 'Applied' : (WHEN[metric] || 'Last time');
     const whenText = r => r.at ? `${whenLabel}: ${_actWhenFull(r.at)}` : (/^inactive_|^retention_active$/.test(metric) ? 'No real action recorded' : '');
-    // checkpoint piece3_activity_tracking — canBlock always false: blockDevice24h() doesn't exist
-    // on Production yet (see the ACTIVITY SCREEN header comment above). UAT's Block button is not
-    // rendered here at all, rather than wired to a function that doesn't exist.
+    // checkpoint piece7_block24h_port (2026-12-13) — blockDevice24h() now exists (Piece 3's
+    // canBlock-always-false placeholder above is superseded); canBlock ported from UAT verbatim.
+    const canBlock = metric === 'unusual' || metric === 'online_visitors' || metric === 'cta' || metric === 'premium' || metric === 'shares' || metric === 'hour' || metric === 'device';
     let total = '';
     if (rows.length > 1) {
         const ppl = rows.length + (rows.length === 200 ? '+' : '') + ' people';
@@ -2232,11 +2233,12 @@ async function _actOpenList(metric, key, title) {
         const v = valText(r);
         const approve = metric === 'removed' && isMember && _ACT_UUID.test(String(r.member_id)) && _ACT_UUID.test(String(r.value || ''))
             ? `<button onclick="_actApprove('${String(r.value)}','${String(r.member_id)}')" style="margin-top:6px;font-size:11px;font-weight:700;border:none;border-radius:6px;background:#059669;color:#fff;padding:4px 9px;cursor:pointer;">✓ Approve</button>` : '';
+        const block = !isMember && dev && canBlock ? `<button onclick="_actBlock('${dev}')" style="margin-top:6px;font-size:11px;font-weight:700;border:none;border-radius:6px;background:#dc2626;color:#fff;padding:4px 9px;cursor:pointer;">Block 24h</button>` : '';
         return `<div style="display:flex;gap:10px;align-items:flex-start;border:1px solid var(--border2);border-radius:12px;padding:10px;margin-bottom:8px;">
             <div style="flex:0 0 34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:14px;color:#fff;background:${_actAvatarColor(r.member_id || dev)};">${_actEsc(letter)}</div>
             <div style="flex:1;min-width:0;"><div style="font-size:14px;font-weight:700;overflow-wrap:anywhere;">${_actEsc(nm)}${chip}</div>
               <div style="font-size:12px;color:var(--muted);">${_actEsc(sub)}</div>
-              ${whenText(r) ? `<div style="font-size:11.5px;color:var(--muted2);margin-top:3px;">${_actEsc(whenText(r))}</div>` : ''}${approve}</div>
+              ${whenText(r) ? `<div style="font-size:11.5px;color:var(--muted2);margin-top:3px;">${_actEsc(whenText(r))}</div>` : ''}${approve}${block}</div>
             ${v ? `<div style="flex:0 0 auto;max-width:130px;text-align:right;font-size:13px;font-weight:800;color:${valColor};">${_actEsc(v)}</div>` : ''}</div>`;
     }).join('') + cap);
 }
@@ -2577,7 +2579,11 @@ async function loadBlockedDevices() {
     // project (confirmed by searching every .sql file here) — the real, actually-existing
     // timestamp column on device_blocks is created_at. Confirmed live via the real error this
     // produced: {"code":"42703",...,"message":"column device_blocks.blocked_at does not exist"}.
-    const blocks = await sbGet('device_blocks?scope=eq.requests&select=*&order=created_at.desc');
+    // checkpoint piece7_block24h_port (2026-12-13) — widened from scope=eq.requests to show
+    // every block kind in one list, matching UAT's own unscoped loadBlockedDevices() exactly
+    // (Tushar's explicit decision: follow UAT's already-built-and-tested rule, not a
+    // Production-only split between request-blocks and 24h abuse-blocks).
+    const blocks = await sbGet('device_blocks?select=*&order=created_at.desc');
     if (!blocks.length) { list.innerHTML = '<div style="color:var(--muted);font-size:12px;text-align:center;padding:12px;">No blocked devices.</div>'; return; }
     // checkpoint phase1_live_bugs_fix (2026-12-06) — mobile-number lookup, ported from UAT's
     // _numsByDev: shows whose number is tied to a blocked device, so an admin unblocking it
@@ -2611,7 +2617,7 @@ async function loadBlockedDevices() {
         <div style="font-size:11px;font-weight:700;color:var(--red);word-break:break-all;margin-bottom:2px;">${safeDevId}</div>
         <div style="font-size:12px;font-weight:700;color:var(--text);margin-bottom:2px;">📱 ${nums}</div>
         <div style="font-size:11px;color:var(--muted);margin-bottom:2px;">${esc(b.reason || '—')} · ${when}</div>
-        <div style="font-size:11px;font-weight:700;color:${b.blocked_until ? 'var(--gold)' : 'var(--red)'};margin-bottom:6px;">${statusLabel}</div>
+        <div style="font-size:11px;font-weight:700;color:${b.blocked_until ? 'var(--gold)' : 'var(--red)'};margin-bottom:6px;">${statusLabel} · ${b.scope === 'app' ? 'App + requests blocked' : 'New requests blocked'}</div>
         <button onclick="unblockDevice('${safeDevId}')" style="font-size:11px;font-weight:700;padding:5px 12px;border:none;border-radius:8px;background:var(--green);color:#fff;cursor:pointer;font-family:'Space Grotesk',sans-serif;">🔓 Unblock</button>
       </div>`;
     }).join('');
@@ -2621,7 +2627,10 @@ async function loadBlockedDevices() {
 async function unblockDevice(deviceId) {
   if (!confirm('Unblock this device? The owner will be able to submit access requests again.')) return;
   try {
-    await sbDelete(`device_blocks?device_id=eq.${deviceId}&scope=eq.requests`);
+    // checkpoint piece7_block24h_port (2026-12-13) — widened from scope=eq.requests to clear
+    // every block on this device in one tap, matching UAT's own unscoped unblockDevice()
+    // exactly (Tushar's explicit decision — see server.js's matching widened submission check).
+    await sbDelete(`device_blocks?device_id=eq.${deviceId}`);
     showToast('✅ Device unblocked');
     loadBlockedDevices();
   } catch (e) { showToast('❌ ' + e.message); }
@@ -2673,6 +2682,38 @@ async function memberRemoveAccess(memberId) {
   showToast('✅ Access removed (can re-apply)' + _rmNote);
   loadMembers();
   closeDetail();
+}
+
+// checkpoint piece7_block24h_port (2026-12-13) — ported from UAT's admin_uat.html
+// (blockDevice24h/_actBlock, verbatim). Blocks a device that has NEVER registered as a
+// member from browsing the app in free/limited mode for 24 hours, and from submitting a
+// fresh access request (per Tushar's explicit decision, matching UAT's own unscoped
+// design — see server.js's widened submission check). If the device's only existing block
+// is EXPIRED, that stale row is cleaned up and replaced with the fresh 24h "app" block. If
+// the device already has an ACTIVE block of ANY kind (including a permanent admin "can't
+// submit requests" block — Codex-found, 2026-12-13: the existing admin-block writers never
+// set blocked_until, so those rows are always permanent in practice), this refuses with
+// "Already blocked" instead of upgrading it — matching UAT's own real logic exactly. An
+// admin wanting to add the 24h browsing restriction on top of an existing permanent block
+// must Unblock first, then apply this. Known, inherited behavior, not a port deviation.
+async function blockDevice24h(deviceId) {
+  if (!_ACT_DEV_OK.test(String(deviceId))) return;
+  if (!confirm('Block this device for 24 hours?\n\nIt cannot open the app in limited mode or send requests, and its activity is ignored.')) return;
+  try {
+    const cur = await sbGet(`device_blocks?device_id=eq.${deviceId}&select=*`);
+    const now = Date.now();
+    const active = (cur || []).find(b => !b.blocked_until || new Date(b.blocked_until).getTime() > now);
+    if (active && (active.scope === 'app' || !active.blocked_until)) { showToast('Already blocked'); return; }
+    if ((cur || []).length) await sbDelete(`device_blocks?device_id=eq.${deviceId}`);
+    await sbPost('device_blocks', { device_id: deviceId, reason: 'Suspicious activity (24h)', scope: 'app', blocked_until: new Date(now + 24 * 3600000).toISOString() });
+    showToast('📵 Device blocked for 24 hours');
+    loadBlockedDevices();
+  } catch (e) { showToast('❌ ' + e.message); }
+}
+async function _actBlock(deviceId) {
+  if (!_ACT_DEV_OK.test(String(deviceId))) return;
+  _actCloseList();
+  await blockDevice24h(deviceId);
 }
 
 // ── MEMBER DETAIL SHEET ──────────────────────────────────────────────────────
