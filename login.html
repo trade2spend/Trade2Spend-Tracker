@@ -423,7 +423,7 @@ function onTypeChange(type){
   else{p.style.display='block';f.style.display='none';fb.style.display='none';document.getElementById('type-paid-label').classList.add('active');document.getElementById('type-free-label').classList.remove('active');}
 }
 function browseFree(){localStorage.setItem('t2s_mode','free');['t2s_member_id','t2s_mobile','t2s_last_login'].forEach(k=>localStorage.removeItem(k));window.location.href=MAIN_APP_URL;}
-function switchAccount(){if(_lockIv){clearInterval(_lockIv);_lockIv=null;}['t2s_member_id','t2s_mobile','t2s_last_login','t2s_mode','t2s_lock_until','t2s_unlock_req_at','t2s_unlock_req_for'].forEach(k=>localStorage.removeItem(k));currentMember=null;currentMobile='';pinBuffer='';updateDots('');document.getElementById('pin-err').textContent='';document.getElementById('pin-lock').style.display='none';showScreen('screen-mobile');}
+function switchAccount(){if(_lockIv){clearInterval(_lockIv);_lockIv=null;}['t2s_member_id','t2s_mobile','t2s_last_login','t2s_mode','t2s_lock_until','t2s_unlock_req_at','t2s_unlock_req_for','t2s_logout_reason'].forEach(k=>localStorage.removeItem(k));currentMember=null;currentMobile='';pinBuffer='';updateDots('');document.getElementById('pin-err').textContent='';document.getElementById('pin-lock').style.display='none';showScreen('screen-mobile');}
 
 // checkpoint piece9_lockout_countdown (2026-12-13) — ported from UAT's login_uat.html
 // (pin_lock_countdown, checkpoints v001-v006) verbatim, function names unchanged (internal
@@ -810,6 +810,17 @@ async function processSetupPin(){
   }
   showLoading(false);showScreen('screen-mobile');
 })();
+
+// checkpoint piece10_removed_device_logout (2026-12-13) — reason set by index.html's new
+// _sessSelfCheck() right before it clears identity and redirects here; by the time this runs,
+// init() above has already fallen through to screen-mobile (identity is gone, so its own
+// bounce-back-to-app check above never fires) — no race with which screen is showing.
+const _logoutReason=localStorage.getItem('t2s_logout_reason');
+if(_logoutReason==='device_removed'){
+  localStorage.removeItem('t2s_logout_reason');
+  const _rEl=document.getElementById('mobile-err');
+  if(_rEl){_rEl.textContent='This device was removed from your account. Please log in again.';_rEl.classList.add('show');}
+}
 
 let deferredInstall=null;
 window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredInstall=e;});
