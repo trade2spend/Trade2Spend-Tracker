@@ -1360,15 +1360,25 @@
             return Array.isArray(rows) && rows.some(b => !b.blocked_until || new Date(b.blocked_until).getTime() > now);
         } catch(e) { return false; }
     }
+    // checkpoint piece7_block24h_port (2026-12-13, Tushar-found post-release) — the Back-to-
+    // Login button alone looped: login.html's own init (login.html:689) redirects straight
+    // back to index.html whenever t2s_mode is still 'free', which immediately re-ran this same
+    // block check and re-showed this same screen. Clears the same keys login.html's own
+    // switchAccount() already clears for an identical "start over" reset, so login.html's
+    // mobile-entry screen actually shows this time, instead of bouncing back.
+    function _appBlockedGoLogin() {
+        ['t2s_member_id', 't2s_mobile', 't2s_last_login', 't2s_mode', 't2s_lock_until'].forEach(k => localStorage.removeItem(k));
+        window.location.href = 'login.html';
+    }
     function _showAppBlocked() {
-        // checkpoint piece7_block24h_port (2026-12-13, Tushar-found post-release) — UAT's own
-        // version of this screen has no way out at all (confirmed by reading UAT/uat.html's
-        // real _showAppBlocked — no button, deliberately matching when first ported). Tushar
-        // explicitly asked for a Back-to-Login button here, a deliberate divergence from UAT
-        // (not a port mistake) — flagged to add the same button to UAT for consistency.
+        // UAT's own version of this screen has no way out at all (confirmed by reading
+        // UAT/uat.html's real _showAppBlocked — no button, deliberately matching when first
+        // ported). Tushar explicitly asked for a Back-to-Login button here, a deliberate
+        // divergence from UAT (not a port mistake) — flagged to add the same button to UAT
+        // for consistency.
         const o = document.createElement('div');
         o.style.cssText = 'position:fixed;inset:0;z-index:100000;background:#f6f3ee;display:flex;align-items:center;justify-content:center;padding:24px;font-family:inherit;';
-        o.innerHTML = '<div style="max-width:340px;text-align:center;"><div style="font-size:2rem;margin-bottom:10px;">🚫</div><div style="font-size:1rem;font-weight:700;color:#1a2030;margin-bottom:8px;">Access not available</div><div style="font-size:0.85rem;color:#6b7280;margin-bottom:18px;">Contact <a href="https://t.me/tusharview" style="color:#4a2a78;font-weight:700;">@tusharview</a></div><button onclick="window.location.href=\'login.html\'" style="background:#4a2a78;color:#fff;border:none;border-radius:10px;padding:10px 22px;font-size:0.85rem;font-weight:700;cursor:pointer;font-family:inherit;">← Back to Login</button></div>';
+        o.innerHTML = '<div style="max-width:340px;text-align:center;"><div style="font-size:2rem;margin-bottom:10px;">🚫</div><div style="font-size:1rem;font-weight:700;color:#1a2030;margin-bottom:8px;">Access not available</div><div style="font-size:0.85rem;color:#6b7280;margin-bottom:18px;">Contact <a href="https://t.me/tusharview" style="color:#4a2a78;font-weight:700;">@tusharview</a></div><button onclick="_appBlockedGoLogin()" style="background:#4a2a78;color:#fff;border:none;border-radius:10px;padding:10px 22px;font-size:0.85rem;font-weight:700;cursor:pointer;font-family:inherit;">← Back to Login</button></div>';
         document.body.appendChild(o);
     }
 
