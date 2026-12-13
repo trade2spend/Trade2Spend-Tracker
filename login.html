@@ -792,6 +792,13 @@ async function processSetupPin(){
 }
 
 (async function init(){
+  // checkpoint stale_cache_logout_fix (2026-12-13) — backstop for every forced-session-end path
+  // that redirects here WITHOUT going through logout() (24h/idle expiry, heartbeat idle timeout,
+  // a remote/admin logout detected mid-session) — reaching this page at all means index.html's
+  // current Trade Alert cache can no longer be trusted for whoever logs in next, so it's cleared
+  // unconditionally here, not tracked per call site (that per-call-site approach is exactly what
+  // left this gap in logout() alone — Codex round 1, stale_cache_logout_fix checkpoint).
+  localStorage.removeItem('t2s_alerts_html');
   showLoading(true);installPinKeyboardBlock();
   if(localStorage.getItem('t2s_mode')==='free'){window.location.href=MAIN_APP_URL;return;}
   const mid=localStorage.getItem('t2s_member_id'),mob=localStorage.getItem('t2s_mobile'),ll=parseInt(localStorage.getItem('t2s_last_login')||'0');
