@@ -218,6 +218,7 @@ html,body{height:100%;font-family:'Plus Jakarta Sans',sans-serif;overflow:hidden
       </div>
       <div class="pin-greeting">Welcome back 👋</div>
       <div class="pin-name" id="pin-member-name">Enter your PIN</div>
+      <div id="pin-mobile-id" style="font-size:12px;font-weight:700;color:#4a2a78;margin-bottom:16px;"></div>
       <div class="pin-label">ENTER YOUR PIN</div>
       <div class="pin-dots">
         <div class="pin-dot" id="d0"></div>
@@ -661,7 +662,7 @@ async function checkMobile(){
     // "← Back to login options" mid-lock and land back on screen-mobile with Continue still
     // disabled from their earlier, successful check — stuck until a full app restart.
     document.getElementById('mobile-btn').disabled=false;
-    if(d.hasPin){if(await checkLock()){showScreen('screen-pin');return;}showScreen('screen-pin');}else{showScreen('screen-setup');}
+    if(d.hasPin){document.getElementById('pin-mobile-id').textContent='📱 '+currentMobile;if(await checkLock()){showScreen('screen-pin');return;}showScreen('screen-pin');}else{showScreen('screen-setup');}
   }catch(e){errEl.textContent='Unable to verify. Check your connection and try again.';errEl.classList.add('show');showLoading(false);document.getElementById('mobile-btn').disabled=false;}
 }
 
@@ -862,7 +863,7 @@ async function processSetupPin(){
     if(Date.now()-ll<SESSION_24H){window.location.href=MAIN_APP_URL;return;}
     // checkpoint wp3_priority_a (2026-11-29 revision) — re-validates via /check-mobile (by
     // member_id this time) instead of a raw `members?id=eq...` GET through /prod-sb.
-    try{const res=await fetch(_PROD_PROXY.replace('/prod-sb','/check-mobile'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({member_id:mid,device_id:getDeviceId()})});const d=await res.json();if(d.exists&&!d.disabled){currentMember={id:d.memberId};currentMobile='+91'+mob;showLoading(false);document.getElementById('pin-member-name').textContent='Session expired — enter PIN to continue';if(await checkLock()){showScreen('screen-pin');return;}showScreen('screen-pin');return;}}catch(e){}
+    try{const res=await fetch(_PROD_PROXY.replace('/prod-sb','/check-mobile'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({member_id:mid,device_id:getDeviceId()})});const d=await res.json();if(d.exists&&!d.disabled){currentMember={id:d.memberId};currentMobile='+91'+mob;showLoading(false);document.getElementById('pin-member-name').textContent='Session expired — enter PIN to continue';document.getElementById('pin-mobile-id').textContent='📱 '+currentMobile;if(await checkLock()){showScreen('screen-pin');return;}showScreen('screen-pin');return;}}catch(e){}
   }
   showLoading(false);showScreen('screen-mobile');
 })();
