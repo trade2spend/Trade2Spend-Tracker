@@ -1507,6 +1507,7 @@
             const d = await res.json();
             if (d.success) {
                 localStorage.setItem('t2s_member_id', _faPendingMember.id);
+                localStorage.removeItem('t2s_upd_posts_v2'); // checkpoint updates_tier_flash_fix (2026-12-13) — identity just changed, never let a prior cache survive it
                 localStorage.setItem('t2s_mode', (_faPendingMember.tier === 'paid' || _faPendingMember.free_access) ? 'paid' : 'free');
                 localStorage.setItem('t2s_last_login', Date.now().toString());
                 if (d.sessionToken) localStorage.setItem('t2s_member_token', d.sessionToken);
@@ -1608,6 +1609,7 @@
                 return;
             }
             localStorage.setItem('t2s_member_id', _faPendingMember.id);
+            localStorage.removeItem('t2s_upd_posts_v2'); // checkpoint updates_tier_flash_fix (2026-12-13) — identity just changed, never let a prior cache survive it
             localStorage.setItem('t2s_mode', (_faPendingMember.tier === 'paid' || _faPendingMember.free_access) ? 'paid' : 'free');
             localStorage.setItem('t2s_last_login', Date.now().toString());
             if (d.sessionToken) localStorage.setItem('t2s_member_token', d.sessionToken);
@@ -1622,6 +1624,7 @@
     function _faContinueLimited() {
         const mid = (_faPendingMember && _faPendingMember.id) || localStorage.getItem('t2s_member_id');
         if (mid) localStorage.setItem('t2s_member_id', mid);
+        localStorage.removeItem('t2s_upd_posts_v2'); // checkpoint updates_tier_flash_fix (2026-12-13) — identity just changed, never let a prior cache survive it
         localStorage.setItem('t2s_mode', 'free');
         localStorage.setItem('t2s_request_pending', '1');
         closeRequestModal();
@@ -1849,7 +1852,7 @@
         try {
             const r = await _p4('/prod-submit-access-request', { mobile: resolvedMobile, name, consent_text: consentText, device_id: deviceId, device_type: deviceType });
             if (r && r.success) {
-                if (r.member_id) localStorage.setItem('t2s_member_id', r.member_id);
+                if (r.member_id) { localStorage.setItem('t2s_member_id', r.member_id); localStorage.removeItem('t2s_upd_posts_v2'); } // checkpoint updates_tier_flash_fix (2026-12-13) — identity just changed, never let a prior cache survive it
                 localStorage.setItem('t2s_mobile', resolvedMobile.replace(/^\+91/, ''));
                 _faRenderPhase('pending');
                 return;
@@ -1857,7 +1860,7 @@
             if (btn) { btn.disabled=false; btn.textContent='Submit Request →'; btn.style.opacity='1'; }
             if (msg) {
                 msg.style.display='block'; msg.style.color='#dc2626';
-                if (r && r.alreadyPending) { msg.textContent='Your request is already pending. You will be notified once reviewed.'; if (r.member_id) localStorage.setItem('t2s_member_id', r.member_id); }
+                if (r && r.alreadyPending) { msg.textContent='Your request is already pending. You will be notified once reviewed.'; if (r.member_id) { localStorage.setItem('t2s_member_id', r.member_id); localStorage.removeItem('t2s_upd_posts_v2'); } } // checkpoint updates_tier_flash_fix (2026-12-13) — identity just changed, never let a prior cache survive it
                 else if (r && r.rejectedCooldown) msg.textContent='Please wait 24 hours after rejection before applying again.';
                 else if (r && r.blocked) msg.innerHTML='Your account is blocked. Contact <a href="https://t.me/tusharview" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@tusharview</a> on Telegram.';
                 else if (r && r.disabled) msg.innerHTML='This account is suspended. Contact <a href="https://t.me/tusharview" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@tusharview</a> on Telegram.';
@@ -5133,8 +5136,16 @@
     async function fetchUpdates() {
         const container = document.getElementById('updates-container');
         const _uc = _cLoad('t2s_upd_posts_v2', 30 * 60 * 1000);
-        if (_uc && _uc.posts && _cachedTier) {
-            renderUpdates(_uc.posts, _cachedTier, _cachedIsAdmin, _localReadCache);
+        // checkpoint updates_tier_flash_fix (2026-12-13) — _cachedTier defaults to 'free' until
+        // the real tier is fetched this session, so using it here showed every member (including
+        // paid) the locked/free view for an instant on cold reopen. Use the real last-known tier
+        // saved alongside the posts cache instead, and only trust it when it was saved for the
+        // SAME member currently using this device — otherwise a different member who later uses
+        // the same device/browser could briefly see a prior member's cached tier/admin status
+        // (Codex round 1 finding).
+        const _curMid = localStorage.getItem('t2s_member_id') || null;
+        if (_uc && _uc.posts && _uc.tier && (_uc.memberId || null) === _curMid) {
+            renderUpdates(_uc.posts, _uc.tier, _uc.isAdmin || false, _localReadCache);
             _mqpScrollAfterRender();
             (_uc.posts||[]).filter(p=>!p.parent_id).map(p=>p.id).forEach(id => updateLikeUI(id));
             // T2S-PROD-20260715-010: no early return — always fetch fresh so new/deleted posts appear without waiting for Realtime
@@ -5196,7 +5207,7 @@
             }
 
             _cachedPosts = posts; _cachedTier = memberTier; _cachedIsAdmin = isAdmin; _cachedReadMap = readMap;
-            if (posts.length > 0) _cSave('t2s_upd_posts_v2', {posts});
+            if (posts.length > 0) _cSave('t2s_upd_posts_v2', {posts, tier: memberTier, isAdmin, memberId});
             // Unread badge — count all unread parent posts (today + T-1 fallback for free/anonymous)
             const cutoffT1 = new Date(); cutoffT1.setDate(cutoffT1.getDate()-1);
             let unreadCount;
