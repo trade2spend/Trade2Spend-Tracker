@@ -7454,12 +7454,14 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
             res.end(JSON.stringify({ success: false, requestsDisabled: true })); return;
           }
 
-          // checkpoint stage1_core_request_port (2026-12-05, Codex-found) — scoped to
-          // scope=eq.requests explicitly. UAT's own source route has this same unscoped
-          // lookup, but Production's device_blocks table will later also hold scope='app'
-          // (24h activity-abuse) blocks, a later stage's feature — those must never affect
-          // request submission, so this stays request-scope-only even though UAT doesn't.
-          const devBlocks = await sbFetch(`device_blocks?device_id=eq.${encodeURIComponent(deviceId)}&scope=eq.requests&select=blocked_until`, { method: 'GET' });
+          // checkpoint stage1_core_request_port (2026-12-05) originally scoped this to
+          // scope=eq.requests only, deliberately diverging from UAT's own unscoped lookup, in
+          // anticipation of a future scope='app' 24h-abuse block (Piece 7) that "must never
+          // affect request submission." Reversed by checkpoint piece7_block24h_port
+          // (2026-12-13, Tushar's explicit decision): follow UAT's own already-built-and-tested
+          // rule exactly — a 24h abuse block should also stop a fresh request, same as UAT
+          // already does (UAT's own route checks ANY block, any scope, no scope parameter).
+          const devBlocks = await sbFetch(`device_blocks?device_id=eq.${encodeURIComponent(deviceId)}&select=blocked_until`, { method: 'GET' });
           if (!Array.isArray(devBlocks)) { res.end(JSON.stringify({ success: false })); return; }
           if (devBlocks.some(b => b.blocked_until === null || new Date(b.blocked_until) > new Date())) {
             res.end(JSON.stringify({ success: false, deviceBlocked: true })); return;
@@ -8660,6 +8662,19 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
         // _UAT_MEMBER_NOAUTH_RULES.feature_flags.GET exactly. Scoped to this one literal path.
         if (table === 'feature_flags' && m === 'GET') {
           if (path !== 'feature_flags?key=eq.free_access_requests_enabled&select=value') {
+            res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return;
+          }
+          await _memberSbForward(path, 'GET', null);
+          return;
+        }
+
+        // checkpoint piece7_block24h_port (2026-12-13) — lets a device ask "am I currently
+        // blocked" before it's ever logged in. Read-only, no member data, no token required —
+        // mirrors UAT's own already-tested _UAT_MEMBER_NOAUTH_RULES.device_blocks.GET exactly.
+        // Scoped to exactly device_id (+ optional scope=app) on select=blocked_until only.
+        if (table === 'device_blocks' && m === 'GET') {
+          const _dbMatch = /^device_blocks\?device_id=eq\.([A-Za-z0-9_-]{1,100})(&scope=eq\.app)?&select=blocked_until$/.exec(path);
+          if (!_dbMatch) {
             res.writeHead(403, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ error: 'Forbidden' })); return;
           }
           await _memberSbForward(path, 'GET', null);
