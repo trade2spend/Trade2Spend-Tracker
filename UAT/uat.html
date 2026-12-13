@@ -5851,7 +5851,7 @@
         // any other call site.
         const _memberToken = localStorage.getItem('t2s_uat_member_token') || '';
         // Clear session immediately before any async work so refresh cannot auto-login
-        ['t2s_uat_member_id','t2s_uat_mobile','t2s_uat_last_login','t2s_uat_mode','t2s_uat_lock_until','t2s_uat_last_active','t2s_uat_request_pending','t2s_uat_member_token'].forEach(k=>localStorage.removeItem(k));
+        ['t2s_uat_member_id','t2s_uat_mobile','t2s_uat_last_login','t2s_uat_mode','t2s_uat_lock_until','t2s_uat_last_active','t2s_uat_request_pending','t2s_uat_member_token','t2s_uat_alerts_html'].forEach(k=>localStorage.removeItem(k));
         // Best-effort: mark session inactive in DB
         // stage3b — wait (max 3s) so the "device inactive" update is not cancelled by leaving the
         // page (it used to be, leaving the device counted as active). Goes to login either way.
