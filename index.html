@@ -5986,9 +5986,26 @@
             const did = localStorage.getItem('t2s_device_id');
             if (!mid || !did || !localStorage.getItem('t2s_member_token')) return null;
             try {
-                const rows = await _memberSbCall(`sessions?member_id=eq.${mid}&device_id=eq.${encodeURIComponent(did)}&select=is_active`, 'GET');
-                return (Array.isArray(rows) && rows.length && rows.every(r => r && r.is_active === false)) ? 'out' : null;
-            } catch (_) { return null; } // never log out on a failed check
+                // Real-backend testing found two things the unit tests (which mocked the server
+                // response) could not catch: (1) /member-sb's sessions+GET only accepts the one
+                // exact query Manage Devices already uses — any other shape is 403'd outright,
+                // so the original per-device query here never actually worked. Reusing that
+                // exact, already-proven query and checking client-side whether this device is
+                // still in the active list. (2) Removing a device immediately revokes that
+                // device's own token server-side (_revokeProdMemberDeviceToken, confirmed live)
+                // — so by the time the REMOVED device runs this check, its own token is already
+                // dead, and the request itself comes back 401 before ever reaching the device
+                // list. A 401 here is not an ambiguous failure — it specifically and only means
+                // this device's token is no longer valid (expired or revoked), which is exactly
+                // the condition this check exists to catch, so it's treated as 'out', not
+                // "unknown, do nothing." Any OTHER failure (network, 5xx, timeout) still stays
+                // "unknown" — never log out on a genuinely ambiguous error.
+                const rows = await _memberSbCall(`sessions?member_id=eq.${mid}&is_active=eq.true&select=id,device_id,device_type,last_active&order=last_active.desc`, 'GET');
+                if (!Array.isArray(rows)) return null;
+                return rows.some(r => r && r.device_id === did) ? null : 'out';
+            } catch (e) {
+                return /\bsb 401\b/.test((e && e.message) || '') ? 'out' : null;
+            }
         }
         let _sessCheckBusy = false;
         async function _sessSelfCheck() {
