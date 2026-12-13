@@ -596,6 +596,15 @@ async function checkMobile(){
     currentMobile=mobile;currentMember={id:d.memberId,tier,freeAccess};localStorage.setItem('t2s_mobile',inp);localStorage.setItem('t2s_member_id',d.memberId);showLoading(false);
     crossDeviceSessionId=null;
     if(!(tier==='paid'||freeAccess)){localStorage.setItem('t2s_mode','free');}
+    // checkpoint piece9_lockout_countdown (2026-12-13, Tushar-found post-release) — this
+    // success path never re-enabled mobile-btn (it only disables it at the top of this
+    // function and re-enables on every OTHER branch, all of which return/error out on
+    // screen-mobile itself). UAT's own real checkMobile() does re-enable it here
+    // (login_uat.html:814) before transitioning away — this was a pre-existing Production gap,
+    // not something this piece introduced, but newly reachable now that a member can tap
+    // "← Back to login options" mid-lock and land back on screen-mobile with Continue still
+    // disabled from their earlier, successful check — stuck until a full app restart.
+    document.getElementById('mobile-btn').disabled=false;
     if(d.hasPin){if(await checkLock()){showScreen('screen-pin');return;}showScreen('screen-pin');}else{showScreen('screen-setup');}
   }catch(e){errEl.textContent='Unable to verify. Check your connection and try again.';errEl.classList.add('show');showLoading(false);document.getElementById('mobile-btn').disabled=false;}
 }
