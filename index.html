@@ -1385,6 +1385,9 @@
     function showGoldenOpportunityScreen() {
         document.getElementById('goldenOpportunityOverlay').style.display = 'flex';
         _trackEvent('button_click', { button: 'request_access_golden' });
+        // checkpoint piece11_inactivity_notice (2026-12-13) — fills #golden-inact-line with the
+        // real server numbers; static placeholder text stays in place until this resolves.
+        _actStatus(null).then(_actFillRuleLine);
     }
     function closeGoldenScreen() { document.getElementById('goldenOpportunityOverlay').style.display = 'none'; }
 
@@ -6007,6 +6010,78 @@
                 return /\bsb 401\b/.test((e && e.message) || '') ? 'out' : null;
             }
         }
+        // checkpoint piece11_inactivity_notice (2026-12-13) — ported from UAT's uat.html
+        // (_actFillRuleLine/_inactNoticeShow/_inactRemovedCheck/_inactLogout), UAT's own
+        // localStorage key prefix swapped for Production's own, matching every prior piece's
+        // pattern. _actStatus/_inactCheck take the member token explicitly (reusing whatever
+        // _sessSelfCheck already has in hand) rather than re-reading localStorage themselves.
+        function _actEsc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c])); }
+        function _actHintsHtml(list, id) {
+            if (!Array.isArray(list) || !list.length) return '';
+            const safe = list.filter(x => typeof x === 'string' && x).map(_actEsc);
+            if (!safe.length) return '';
+            const tail = ' Opening the app or scrolling does not count.';
+            if (safe.length <= 3) return ` To stay active: ${safe.join(', ')}.<span style="font-weight:500;">${tail}</span>`;
+            return ` To stay active: ${safe.slice(0, 3).join(', ')}<span id="${id}-rest" style="display:none;font-weight:500;">, ${safe.slice(3).join(', ')}.${tail}</span>`
+                + ` <a href="#" onclick="event.preventDefault();var r=document.getElementById('${id}-rest');if(r)r.style.display='inline';this.remove();" style="color:inherit;font-weight:700;text-decoration:underline;white-space:nowrap;">…more</a>`;
+        }
+        function _actWhatCountsHtml(list, id) {
+            const safe = (Array.isArray(list) ? list : []).filter(x => typeof x === 'string' && x).map(_actEsc);
+            const full = (safe.length ? `Counts as activity: ${safe.join(', ')}. ` : '') + 'Opening the app or scrolling does not count. Weekends and market holidays are not counted.';
+            return ` <span style="font-weight:500;">What counts?</span> <span id="${id}-rest" style="display:none;font-weight:500;"><br>${full}</span>`
+                + `<a href="#" onclick="event.preventDefault();var r=document.getElementById('${id}-rest');if(r)r.style.display='inline';this.remove();" style="color:inherit;font-weight:700;text-decoration:underline;white-space:nowrap;">…more</a>`;
+        }
+        async function _actStatus(memberToken) {
+            try {
+                const body = memberToken ? { token: memberToken } : {};
+                const r = await fetch('https://api.trade2spend.com/prod-activity-status', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+                if (!r.ok) return null;
+                return await r.json();
+            } catch (_) { return null; }
+        }
+        function _actFillRuleLine(j) {
+            const line = document.getElementById('golden-inact-line');
+            if (!line || !j || !Number.isInteger(j.remove_days) || j.remove_days < 1) return;
+            line.innerHTML = `⚠️ Removed after ${j.remove_days} market day${j.remove_days === 1 ? '' : 's'} without activity (weekends and market holidays don't count).` + _actHintsHtml(j.activities, 'golden-hints');
+        }
+        let _inactDismissed = false;
+        function _inactNoticeHide() { const el = document.getElementById('inact-notice'); if (el) el.remove(); }
+        function _inactNoticeShow(j) {
+            if (document.getElementById('inact-notice')) return;
+            const header = document.querySelector('.sticky-header');
+            if (!header) return;
+            const el = document.createElement('div');
+            el.id = 'inact-notice';
+            el.style.cssText = 'background:#fffbeb;border-top:1px solid #f59e0b;color:#92400e;font-size:0.75rem;font-weight:700;padding:7px 34px 7px 14px;line-height:1.5;position:relative;';
+            const within = j.days_left === 1 ? 'within the next market day' : `within the next ${j.days_left} market days`;
+            el.innerHTML = `⏳ No activity for ${j.days_inactive} market day${j.days_inactive === 1 ? '' : 's'}. <b>Use the app ${within} to keep your access.</b>`
+                + _actWhatCountsHtml(j.activities, 'inact-hints')
+                + `<button onclick="_inactDismissed=true;_inactNoticeHide();" aria-label="Close" style="position:absolute;top:4px;right:6px;background:none;border:none;color:#92400e;font-size:1rem;cursor:pointer;line-height:1;">×</button>`;
+            header.appendChild(el);
+        }
+        async function _inactCheck(memberToken) {
+            if (!memberToken) { _inactNoticeHide(); return; }
+            const j = await _actStatus(memberToken);
+            if (!j || !Number.isInteger(j.days_inactive) || !Number.isInteger(j.days_left) || !Number.isInteger(j.notice_days)
+                || _inactDismissed || j.days_left <= 0 || j.days_inactive < j.notice_days) { _inactNoticeHide(); return; }
+            _inactNoticeShow(j);
+        }
+        // Codex round 1 finding (checkpoint piece11_inactivity_notice) — matches UAT's real
+        // _inactRemovedCheck(m, memberId) exactly (uat.html): a member blocked-for-inactivity on
+        // some OLD access_requests row who has SINCE been approved/upgraded must never be logged
+        // out on that stale row, so the member's CURRENT tier/admin/access state is checked first.
+        async function _inactRemovedCheck(m, memberId) {
+            if (!m || !memberId || m.tier === 'paid' || m.is_admin === true || m.free_access === true || m.free_access_blocked === true) return false;
+            try {
+                const r = await _p4('/prod-access-request-status', { member_id: memberId });
+                return !!(r && r.exists && r.status === 'blocked' && r.block_reason === 'inactivity');
+            } catch (_) { return false; }
+        }
+        function _inactLogout() {
+            ['t2s_member_id','t2s_mobile','t2s_last_login','t2s_mode','t2s_lock_until','t2s_last_active','t2s_member_token','t2s_alerts_html'].forEach(k=>localStorage.removeItem(k));
+            localStorage.setItem('t2s_logout_reason', 'inactivity');
+            window.location.href = 'login.html';
+        }
         let _sessCheckBusy = false;
         async function _sessSelfCheck() {
             if (_sessCheckBusy) return;
@@ -6016,6 +6091,18 @@
                     ['t2s_member_id','t2s_mobile','t2s_last_login','t2s_mode','t2s_lock_until','t2s_last_active','t2s_member_token','t2s_alerts_html'].forEach(k=>localStorage.removeItem(k));
                     localStorage.setItem('t2s_logout_reason', 'device_removed');
                     window.location.href = 'login.html';
+                    return;
+                }
+                // checkpoint piece11_inactivity_notice (2026-12-13) — Codex round 1 finding:
+                // the removed-device branch above never had an explicit return, harmless only
+                // because nothing used to follow it. Added above so this new check (and any
+                // future one) can never run during that in-flight navigation.
+                const memberId = localStorage.getItem('t2s_member_id');
+                const token = localStorage.getItem('t2s_member_token');
+                if (memberId && token) {
+                    const member = await _p4('/prod-resolve-member', { member_id: memberId }).catch(() => null);
+                    if (await _inactRemovedCheck(member, memberId)) { _inactLogout(); return; }
+                    await _inactCheck(token);
                 }
             } finally { _sessCheckBusy = false; }
         }
