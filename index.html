@@ -5775,7 +5775,7 @@
                 new Promise(r => setTimeout(r, 3000))
             ]);
         }
-        ['t2s_member_id','t2s_mobile','t2s_last_login','t2s_mode','t2s_lock_until','t2s_last_active','t2s_member_token'].forEach(k=>localStorage.removeItem(k));
+        ['t2s_member_id','t2s_mobile','t2s_last_login','t2s_mode','t2s_lock_until','t2s_last_active','t2s_member_token','t2s_alerts_html'].forEach(k=>localStorage.removeItem(k));
         window.location.href='login.html';
     }
 
