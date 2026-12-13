@@ -357,7 +357,7 @@ const _PROD_PROXY='https://api.trade2spend.com/prod-sb';
 const MAIN_APP_URL='index.html';
 const WELCOME_URL='index.html';
 const SESSION_24H=24*60*60*1000;
-let currentMobile='',currentMember=null,pinBuffer='',setupBuffer='',setupFirstPin='',setupStep=1,failedAttempts=0,crossDeviceSessionId=null,currentUnregisteredMobile='';
+let currentMobile='',currentMember=null,pinBuffer='',setupBuffer='',setupFirstPin='',setupStep=1,failedAttempts=0,crossDeviceSessionId=null,currentUnregisteredMobile='',_lockIv=null;
 const MAX_ATTEMPTS=3,LOCK_MINUTES=30;
 const WEAK_PINS=['2222','3333','4444','5555','6666','7777','8888','9999','0000','1234','4321','1212'];
 
@@ -423,7 +423,102 @@ function onTypeChange(type){
   else{p.style.display='block';f.style.display='none';fb.style.display='none';document.getElementById('type-paid-label').classList.add('active');document.getElementById('type-free-label').classList.remove('active');}
 }
 function browseFree(){localStorage.setItem('t2s_mode','free');['t2s_member_id','t2s_mobile','t2s_last_login'].forEach(k=>localStorage.removeItem(k));window.location.href=MAIN_APP_URL;}
-function switchAccount(){['t2s_member_id','t2s_mobile','t2s_last_login','t2s_mode','t2s_lock_until'].forEach(k=>localStorage.removeItem(k));currentMember=null;currentMobile='';pinBuffer='';updateDots('');document.getElementById('pin-err').textContent='';document.getElementById('pin-lock').style.display='none';showScreen('screen-mobile');}
+function switchAccount(){if(_lockIv){clearInterval(_lockIv);_lockIv=null;}['t2s_member_id','t2s_mobile','t2s_last_login','t2s_mode','t2s_lock_until','t2s_unlock_req_at','t2s_unlock_req_for'].forEach(k=>localStorage.removeItem(k));currentMember=null;currentMobile='';pinBuffer='';updateDots('');document.getElementById('pin-err').textContent='';document.getElementById('pin-lock').style.display='none';showScreen('screen-mobile');}
+
+// checkpoint piece9_lockout_countdown (2026-12-13) — ported from UAT's login_uat.html
+// (pin_lock_countdown, checkpoints v001-v006) verbatim, function names unchanged (internal
+// implementation detail, not UAT branding). Replaces the static, once-calculated lockout
+// message with one shared, live, 1s-ticking countdown used everywhere a lock shows.
+function _fmtMmSs(msLeft){
+  const totalSec=Math.max(0,Math.ceil(msLeft/1000));
+  const mm=Math.floor(totalSec/60);const ss=totalSec%60;
+  return `${mm}:${ss.toString().padStart(2,'0')}`;
+}
+function _isUnlockReqPendingFor(targetIso){
+  const req=parseInt(localStorage.getItem('t2s_unlock_req_at')||'0');
+  if(!req||Date.now()-req>=2*60*60*1000) return false;
+  return localStorage.getItem('t2s_unlock_req_for')===targetIso;
+}
+// Generic 1s countdown driver. `render(mmss,isPending)` must update whichever screen is
+// currently showing the lock; `onExpire()` must re-check with the server (DB stays
+// authoritative — never just trust this device's own clock) and restore that screen's normal
+// state. Only one lock message is ever visible at a time, so a single shared `_lockIv` is
+// correct — starting a new countdown always replaces any old one.
+// checkpoint piece9_lockout_countdown (2026-12-13, Codex-found post-build, FINDING-001) — an
+// already-expired target's immediate _tick() correctly calls onExpire() once, but the
+// original UAT code then unconditionally started a 1s interval anyway (same bug present in
+// UAT's own source, inherited here, now fixed in both places since it's a pure correctness
+// fix with no behavior tradeoff): that stray interval would keep firing forever (onExpire()
+// again every second) if the caller's onExpire ever settles into _clearLockUI() rather than
+// a fresh _runLockCountdown() call, since _clearLockUI() never clears _lockIv itself. Fixed
+// by only starting the interval when the immediate tick is still active.
+function _runLockCountdown(targetDate,render,onExpire){
+  if(_lockIv){clearInterval(_lockIv);_lockIv=null;}
+  function _tick(){
+    const msLeft=targetDate-new Date();
+    if(msLeft<=0){clearInterval(_lockIv);_lockIv=null;onExpire();return false;}
+    render(_fmtMmSs(msLeft),_isUnlockReqPendingFor(targetDate.toISOString()));
+    return true;
+  }
+  if(_tick()) _lockIv=setInterval(_tick,1000);
+}
+function _clearLockUI(){
+  document.getElementById('pin-lock').style.display='none';
+  document.getElementById('pin-lock').textContent='';
+  document.getElementById('request-unlock-btn').style.display='none';
+  document.querySelectorAll('.pin-key').forEach(b=>{b.disabled=false;b.style.opacity='1';});
+  const pf=document.getElementById('pin-forgot');if(pf)pf.style.display='';
+  pinBuffer='';updateDots('');
+  localStorage.removeItem('t2s_lock_until');
+  localStorage.removeItem('t2s_unlock_req_at');localStorage.removeItem('t2s_unlock_req_for');
+}
+// checkpoint piece9_lockout_countdown (2026-12-13, Codex round 1 FINDING-001) — a failed
+// re-check is not evidence the lock ended; retries after 5s instead of unlocking. Reuses the
+// existing _p4() helper (login.html:369), which already resolves to null on EITHER a
+// network/parse error OR a non-OK HTTP response (e.g. the shared 429 rate-limit this route
+// can return — that response body has no locked/locked_until fields at all and must never be
+// read as "not locked") — exactly the fail-closed guarantee this needs, already proven code,
+// not reinvented. device_id-scoped, matching checkLock()'s own original DB-first query shape.
+function _pinLockRecheck(){
+  const mid=localStorage.getItem('t2s_member_id');
+  if(!mid){_clearLockUI();return;}
+  _p4('/check-lock',{member_id:mid,device_id:getDeviceId()}).then(s=>{
+    if(s===null){ setTimeout(_pinLockRecheck,5000); return; }
+    if(s&&s.locked&&s.locked_until){
+      const targetDate=new Date(s.locked_until);
+      localStorage.setItem('t2s_lock_until',targetDate.toISOString());
+      _showLockMsg(targetDate);
+    }else{
+      _clearLockUI();
+    }
+  });
+}
+function _showLockMsg(targetDate){
+  document.getElementById('pin-lock').style.display='block';
+  _runLockCountdown(targetDate,
+    (mmss,isPending)=>{
+      if(isPending){
+        document.getElementById('pin-lock').textContent=`Unlock request submitted — waiting for admin. ${mmss} remaining.`;
+        _applyWaitingState();
+      }else{
+        document.getElementById('pin-lock').textContent=`Account locked. Try again in ${mmss}.`;
+        // checkpoint piece9_lockout_countdown (2026-12-13) — this button can carry stale
+        // disabled/"Request Submitted" state from an earlier lock cycle's _applyWaitingState()
+        // call; reset it explicitly every time this plain-lock branch renders.
+        const rub=document.getElementById('request-unlock-btn');
+        rub.style.display='inline-block';rub.disabled=false;rub.style.opacity='1';rub.textContent='🔓 Request Unlock';
+      }
+    },
+    _pinLockRecheck
+  );
+}
+function _applyWaitingState(){
+  document.querySelectorAll('.pin-key').forEach(b=>{b.disabled=true;b.style.opacity='0.4';});
+  const pf=document.getElementById('pin-forgot');if(pf)pf.style.display='none';
+  const rub=document.getElementById('request-unlock-btn');
+  rub.style.display='inline-block';rub.textContent='Request Submitted';rub.disabled=true;rub.style.opacity='0.5';
+}
+window.addEventListener('pagehide',()=>{if(_lockIv){clearInterval(_lockIv);_lockIv=null;}});
 
 // checkpoint wp3_priority_a (2026-11-29 revision) — now calls the narrow /check-lock route
 // instead of a raw `sessions?member_id=...&device_id=...` GET through /prod-sb. That raw query
@@ -432,8 +527,8 @@ function switchAccount(){['t2s_member_id','t2s_mobile','t2s_last_login','t2s_mod
 // localStorage) is served by the dedicated route instead.
 async function checkLock(){
   const loc=localStorage.getItem('t2s_lock_until');
-  if(loc&&new Date()<new Date(loc)){const m=Math.ceil((new Date(loc)-new Date())/60000);document.getElementById('pin-lock').style.display='block';document.getElementById('pin-lock').textContent=`Account locked. Try again in ${m} minute${m>1?'s':''}.`;return true;}
-  try{const mid=localStorage.getItem('t2s_member_id');if(mid){const res=await fetch(_PROD_PROXY.replace('/prod-sb','/check-lock'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({member_id:mid,device_id:getDeviceId()})});const d=await res.json();if(d.locked&&d.locked_until){const sl=new Date(d.locked_until);const m=Math.ceil((sl-new Date())/60000);localStorage.setItem('t2s_lock_until',sl.toISOString());document.getElementById('pin-lock').style.display='block';document.getElementById('pin-lock').textContent=`Account locked. Try again in ${m} minute${m>1?'s':''}.`;document.getElementById('request-unlock-btn').style.display='inline-block';return true;}}}catch(e){}
+  if(loc&&new Date()<new Date(loc)){_showLockMsg(new Date(loc));return true;}
+  try{const mid=localStorage.getItem('t2s_member_id');if(mid){const res=await fetch(_PROD_PROXY.replace('/prod-sb','/check-lock'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({member_id:mid,device_id:getDeviceId()})});const d=await res.json();if(d.locked&&d.locked_until){const sl=new Date(d.locked_until);localStorage.setItem('t2s_lock_until',sl.toISOString());_showLockMsg(sl);return true;}}}catch(e){}
   localStorage.removeItem('t2s_lock_until');return false;
 }
 function installPinKeyboardBlock(){document.addEventListener('keydown',function(e){const pv=!document.getElementById('screen-pin').classList.contains('hidden');const sv=!document.getElementById('screen-setup').classList.contains('hidden');if(pv||sv){if(!['Tab','Escape'].includes(e.key))e.preventDefault();}});}
@@ -540,7 +635,10 @@ async function verifyPin(){
     }else if(d.disabled){
       showLoading(false);document.getElementById('pin-err').textContent='Account suspended. Contact @tusharview.';setTimeout(()=>{localStorage.clear();location.reload();},2500);
     }else if(d.locked){
-      showLoading(false);pinBuffer='';updateDots('');localStorage.setItem('t2s_lock_until',d.locked_until);document.getElementById('pin-err').textContent='';document.getElementById('pin-lock').style.display='block';const m=Math.max(1,Math.ceil((new Date(d.locked_until)-new Date())/60000));document.getElementById('pin-lock').textContent=`Too many attempts. Locked for ${m} minute${m>1?'s':''}.`;document.getElementById('request-unlock-btn').style.display='inline-block';
+      // checkpoint piece9_lockout_countdown (2026-12-13) — this used to set the lock text
+      // once and never again, which is exactly why the countdown looked "stuck" live. Now
+      // shares the same live countdown checkLock() uses.
+      showLoading(false);pinBuffer='';updateDots('');localStorage.setItem('t2s_lock_until',d.locked_until);document.getElementById('pin-err').textContent='';_showLockMsg(new Date(d.locked_until));
     }else if(d.limitReached){
       // checkpoint prod_pin_crossdevice_bug (2026-12-06) — ported from UAT's login_uat.html
       // verifyPin() (identical server response shape, same field name, already tested there).
@@ -716,11 +814,35 @@ document.addEventListener('keydown',function(e){
 // currently-active lock for this exact member+device pair — already true whenever this
 // button is visible at all, since it only ever shows after a real server-reported lock.
 async function requestUnlock(){
-  const btn=document.getElementById('request-unlock-btn');btn.disabled=true;btn.textContent='Sending…';
+  const btn=document.getElementById('request-unlock-btn');
+  const sentMsg=document.getElementById('unlock-sent-msg');
+  // checkpoint piece9_lockout_countdown (2026-12-13) — this resend gate must be lock-instance-
+  // aware, same as the display (UAT's v005 fix). A stale req_at from an EARLIER, already
+  // resolved lock must not block filing a genuinely new request for a NEW lock cycle.
+  const _lu=localStorage.getItem('t2s_lock_until');
+  const _luIso=_lu?new Date(_lu).toISOString():null;
+  const lastAt=parseInt(localStorage.getItem('t2s_unlock_req_at')||'0');
+  const TWO_HOURS=2*60*60*1000;
+  if(_luIso&&_isUnlockReqPendingFor(_luIso)){
+    const rem=TWO_HOURS-(Date.now()-lastAt);
+    const h=Math.floor(rem/3600000);const m=Math.ceil((rem%3600000)/60000);
+    sentMsg.style.color='#d97706';sentMsg.textContent=`Request already sent. You can retry in ${h}h ${m}m.`;sentMsg.style.display='block';
+    return;
+  }
+  btn.disabled=true;btn.textContent='Sending…';
   try{
     const mid=localStorage.getItem('t2s_member_id')||'';const mob=localStorage.getItem('t2s_mobile')||'';
     const r=await _p4('/prod-audit-event',{event_type:'unlock_request',member_id:mid,device_id:getDeviceId(),device_type:/Mobi|Android/i.test(navigator.userAgent)?'mobile':'desktop',event_data:{mobile:mob}});
-    if(r&&r.success){btn.style.display='none';document.getElementById('unlock-sent-msg').style.display='block';}
+    if(r&&r.success){
+      localStorage.setItem('t2s_unlock_req_at',Date.now().toString());
+      // checkpoint piece9_lockout_countdown (2026-12-13) — ties this request to the EXACT
+      // lock it was filed for, so a later, different lock cycle never shows a false
+      // "already requested" (UAT's v004 fix).
+      if(_lu) localStorage.setItem('t2s_unlock_req_for',_luIso);
+      btn.style.display='none';
+      sentMsg.style.color='#059669';sentMsg.textContent='✓ Unlock request sent to admin.';sentMsg.style.display='block';
+      _applyWaitingState();
+    }
     else{btn.disabled=false;btn.textContent='🔓 Request Unlock';}
   }catch(e){btn.disabled=false;btn.textContent='🔓 Request Unlock';}
 }
