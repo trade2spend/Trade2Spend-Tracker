@@ -6786,7 +6786,40 @@ async function triggerA2HS() {
     guide.style.display = 'flex';
   }
 }
-document.addEventListener('DOMContentLoaded', function() { checkDisclaimer(); initA2HS(); });
+// checkpoint pending_request_banner (2026-12-14) — ported verbatim from UAT's own already-
+// shipped design (UAT/uat.html:6667-6691), Tushar's explicit instruction to match exactly, no
+// reinvention. Only substitution: t2s_uat_request_pending/t2s_uat_member_id -> this file's own
+// existing t2s_request_pending/t2s_member_id keys, same pattern every other port in this
+// project already uses. Two banners: green "Request under review" for a pending applicant,
+// amber "Want early access?" for a pure anonymous visitor who hasn't applied at all — mutually
+// exclusive with Piece 11's own #inact-notice banner on the same .sticky-header (that one
+// requires an already-approved member's valid session token; these two only ever show for a
+// visitor who is NOT yet approved).
+document.addEventListener('DOMContentLoaded', function() {
+    checkDisclaimer(); initA2HS();
+    setTimeout(function() {
+        const header = document.querySelector('.sticky-header');
+        if (!header) return;
+        if (localStorage.getItem('t2s_request_pending') === '1') {
+            if (!document.getElementById('req-pending-banner')) {
+                const el = document.createElement('div');
+                el.id = 'req-pending-banner';
+                el.style.cssText = 'background:#059669;color:#fff;font-size:0.75rem;font-weight:700;text-align:center;padding:7px 16px;line-height:1.5;width:100%;';
+                el.innerHTML = '⏳ Request under review — you\'ll be notified when approved. <span onclick="triggerA2HS()" style="text-decoration:underline;cursor:pointer;">Save app 📲</span>';
+                header.appendChild(el);
+            }
+        } else if (!localStorage.getItem('t2s_member_id')) {
+            if (!document.getElementById('req-access-strip')) {
+                const el = document.createElement('div');
+                el.id = 'req-access-strip';
+                el.onclick = function() { showGoldenOpportunityScreen(); };
+                el.style.cssText = 'background:#fffbeb;border-top:1px solid #f59e0b;color:#92400e;font-size:0.75rem;font-weight:700;text-align:center;padding:7px 16px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;';
+                el.innerHTML = '<span>🌟 Want early access to alerts?</span><span style="color:#b45309;font-weight:600;white-space:nowrap;">Request Access ›</span>';
+                header.appendChild(el);
+            }
+        }
+    }, 600);
+});
 function _shareApp() {
   Promise.resolve(window.T2S_ShareGuard.trigger(
     'Trade2Spend — Live Trade Alerts & Market Updates',
