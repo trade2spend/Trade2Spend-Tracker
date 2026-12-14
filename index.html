@@ -2506,6 +2506,9 @@
         if (!tradesBody) return;
         const tradePosts = window._mqpLastTradePosts; // undefined until renderTradeAlerts fires
         if (tradePosts === undefined) return;         // keep skeleton HTML — data not ready yet
+        // checkpoint stale_session_cache_fixes (2026-12-14) — same memberId-binding fix as
+        // t2s_alerts_html/t2s_upd_posts_v2: this preview cache had no identity check at all.
+        const memberId = localStorage.getItem('t2s_member_id');
 
         const replyMap      = window._mqpLastReplyMap   || {};
         const _mi           = window._mqpLastMemberInfo  || {};
@@ -2540,7 +2543,7 @@
 
         if (!activeSlice.length && !closedSlice.length) {
             tradesBody.innerHTML = '<div style="text-align:center;padding:18px;color:#888;font-size:0.82rem;">No active trades right now.</div>';
-            _mqpCachePut({ tradeStateIds: [], tierKey: _tierKey, tradesHtml: tradesBody.innerHTML });
+            _mqpCachePut({ tradeStateIds: [], tierKey: _tierKey, tradesHtml: tradesBody.innerHTML, tradesMemberId: memberId });
             return;
         }
 
@@ -2608,7 +2611,7 @@
         if (activeSlice.length) { html += _sectionHdr('Active Trades'); html += activeSlice.map(p => _buildMqpCard(p, false)).join(''); }
         if (closedSlice.length) { html += _sectionHdr('Closed Trades'); html += closedSlice.map(p => _buildMqpCard(p, true)).join(''); }
         tradesBody.innerHTML = html;
-        _mqpCachePut({ tradeStateIds: _newStateIds, tierKey: _tierKey, tradesHtml: tradesBody.innerHTML });
+        _mqpCachePut({ tradeStateIds: _newStateIds, tierKey: _tierKey, tradesHtml: tradesBody.innerHTML, tradesMemberId: memberId });
     }
 
     // In-place P&L update for active trade cards — no DOM rebuild, no flicker.
@@ -2717,7 +2720,7 @@
                         <div class="mqp-arrow">→</div>
                     </div>`;
                 }).join('');
-                _mqpCachePut({ updateIds: _newUpdIds, updatesHtml: updatesBody.innerHTML });
+                _mqpCachePut({ updateIds: _newUpdIds, updatesHtml: updatesBody.innerHTML, updatesMemberId: memberId });
             }
         } catch(e) {
             updatesBody.innerHTML = '<div style="text-align:center;padding:18px;color:#888;font-size:0.82rem;">Unable to load updates.</div>';
@@ -4184,13 +4187,18 @@
         // checkpoint realtime_tier_gated_poll (2026-12-14) — captured synchronously, before any
         // await in this call, so overlapping calls get correctly-ordered generation numbers.
         const _myTradeGen = _nextGen(_seenTradeIds);
+        const memberId = localStorage.getItem('t2s_member_id');
         if (!container.dataset.loaded) {
+            // checkpoint stale_session_cache_fixes (2026-12-14) — cache bound to memberId, same
+            // fix as fetchUpdates()'s t2s_upd_posts_v2 (2026-12-13): this cache stored the raw
+            // rendered HTML with no identity check, so a visitor who had just switched to
+            // free/limited mode on a device that was previously used by a paid session saw that
+            // paid session's cached trade cards for ~1-2s, until the real fetch below corrected it.
             const _ac = _cLoad('t2s_alerts_html');
-            if (_ac) { container.innerHTML = _ac; container.dataset.loaded = 'cached'; }
+            if (_ac && _ac.memberId === memberId) { container.innerHTML = _ac.html; container.dataset.loaded = 'cached'; }
             else container.innerHTML = '<div style="text-align:center;padding:30px;color:#888;font-size:0.85rem;">Loading...</div>';
         }
 
-        const memberId = localStorage.getItem('t2s_member_id');
         let isAdmin = false, memberTier = 'free';
         if (memberId) {
             try {
@@ -4254,7 +4262,7 @@
             renderTradeAlerts(tradeParents, replyMap, memberTier, isAdmin);
             tradeParents.map(p => p.id).forEach(id => updateLikeUI(id)); // instantly restore all known like counts after re-render (prevents blink on 30s refresh)
             fetchLikes(tradeParents.map(p => p.id));
-            _cSave('t2s_alerts_html', container.innerHTML);
+            _cSave('t2s_alerts_html', {html: container.innerHTML, memberId});
             // Trade Alert tab badge: count today's new trade alerts
             const todayStart = new Date(); todayStart.setHours(0,0,0,0);
             const todayCount = tradeParents.filter(p => new Date(p.sent_at||p.created_at) >= todayStart).length;
@@ -6075,6 +6083,34 @@
             // Ensure chip is shown even if the call inside try{} was a no-op (defensive)
             _renderMemberChip(window._cachedMember);
         }
+        // checkpoint stale_session_cache_fixes (2026-12-14) — ported verbatim from UAT's own
+        // already-shipped design (UAT/uat.html:6083-6108), substituting t2s_uat_* -> t2s_* and
+        // /uat-access-request-status -> /prod-access-request-status, same pattern every other
+        // port in this project uses. Root cause: t2s_request_pending was only ever cleared by 2
+        // narrow in-app PIN functions, which a normal login.html visit never reaches — so a
+        // member approved/upgraded (or a plain free-browse visitor with an old leftover flag)
+        // kept seeing the wrong pending banner forever. This re-verifies against the DB once at
+        // app open and self-corrects both cases.
+        // Verify t2s_request_pending against DB — clears stale flag if request was resolved or member_id is missing
+        if (localStorage.getItem('t2s_request_pending') === '1' && !memberId) {
+            localStorage.removeItem('t2s_request_pending');
+            const _el = document.getElementById('req-pending-banner');
+            if (_el) _el.remove();
+        }
+        if (localStorage.getItem('t2s_request_pending') === '1' && memberId) {
+            _p4('/prod-access-request-status', { member_id: memberId })
+                .then(r => {
+                    if (!r || r.error) return;
+                    if (!r.exists || r.status !== 'pending') {
+                        // Request resolved (approved or rejected) — force re-login so member
+                        // goes through PIN setup before entering PWA
+                        localStorage.removeItem('t2s_request_pending');
+                        localStorage.removeItem('t2s_mode');
+                        localStorage.removeItem('t2s_last_login');
+                        window.location.href = 'login.html';
+                    }
+                }).catch(() => {});
+        }
         // Idle auto-lock: update last_active on real user interactions
         const IDLE_MS = 30 * 60 * 1000;
         function markActive(){ localStorage.setItem('t2s_last_active', new Date().toISOString()); }
@@ -6254,10 +6290,16 @@
         (function() {
             try {
                 const _sc = _mqpCacheGet();
+                // checkpoint stale_session_cache_fixes (2026-12-14) — this blind pre-paint had no
+                // identity check: it painted whatever was cached before any tier was known, so a
+                // visitor who had just switched identity on this device saw the previous
+                // member's Markets-tab preview (trades + updates) until the real fetch corrected
+                // it. Same fix family as t2s_alerts_html/t2s_upd_posts_v2.
+                const _curMid = localStorage.getItem('t2s_member_id');
                 const _tb = document.getElementById('mqp-body-trades');
                 const _ub = document.getElementById('mqp-body-updates');
-                if (_tb && _sc.tradesHtml) _tb.innerHTML = _sc.tradesHtml;
-                if (_ub && _sc.updatesHtml) _ub.innerHTML = _sc.updatesHtml;
+                if (_tb && _sc.tradesHtml && _sc.tradesMemberId === _curMid) _tb.innerHTML = _sc.tradesHtml;
+                if (_ub && _sc.updatesHtml && _sc.updatesMemberId === _curMid) _ub.innerHTML = _sc.updatesHtml;
             } catch(e) {}
         })();
         if (restoreTab && restoreTab !== 'markets') {
