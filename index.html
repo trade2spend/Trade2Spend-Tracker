@@ -3257,6 +3257,57 @@
         _rtSocket.onerror = () => { if (_rtSocket) _rtSocket.close(); };
     }
 
+    // ── LIVE UPDATES — 30s VISIBILITY-GATED POLL (free/anonymous viewers only) ─────────────
+    // checkpoint realtime_tier_gated_poll (2026-12-14) — paid/admin/free_access viewers keep
+    // the existing instant socket above (initRealtimeSubscription(), unchanged) — the server
+    // already gives them this same raw content over ordinary REST calls (server.js:8693-8694,
+    // _prodMemberIsUnlockedViewer), so there's no security reason to delay it for them. Only
+    // free/anonymous viewers — who the server would otherwise redact — are moved to this poll
+    // instead of the socket. Ported from UAT's own already-shipped design (checkpoint
+    // uat_phase5_door2, 2026-11-24), scoped here to this one viewer category instead of
+    // replacing the socket for everyone.
+    let _usingLivePoll = false;
+    let _livePollTimer = null;
+    function _livePollTick() {
+        fetchUpdates();
+        fetchTradeAlerts();
+        const _lpActiveEl = document.querySelector('.tab.active');
+        const _lpTabId = (_lpActiveEl?.getAttribute('onclick') || '').match(/'(\w+)'/)?.[1];
+        if (_lpTabId === 'markets') fetchMarketPreview();
+    }
+    function _startLivePoll() {
+        if (_livePollTimer) return;
+        _livePollTick();
+        _livePollTimer = setInterval(_livePollTick, 30000);
+    }
+    function _stopLivePoll() {
+        if (_livePollTimer) { clearInterval(_livePollTimer); _livePollTimer = null; }
+    }
+    document.addEventListener('visibilitychange', () => {
+        if (!_usingLivePoll) return; // entitled viewers keep their socket regardless of tab visibility, unchanged from today
+        if (document.visibilityState === 'visible') _startLivePoll();
+        else _stopLivePoll();
+    });
+    // checkpoint realtime_tier_gated_poll (2026-12-14, post-round-1 FINDING-001) — single,
+    // idempotent entry point for deciding socket-vs-poll, called both at page load and from
+    // _sessSelfCheck()'s periodic re-check, so a one-time failed lookup at page load can never
+    // strand a genuinely entitled viewer on the poll for the rest of the session — the very
+    // next successful check upgrades them. Safe to call repeatedly with the same answer:
+    // initRealtimeSubscription() no-ops if already connected/connecting; _startLivePoll() and
+    // _stopLivePoll() both no-op if already in the state they're asked for.
+    function _applyRtEntitlement(entitled) {
+        if (entitled) {
+            if (_usingLivePoll) { _stopLivePoll(); _usingLivePoll = false; }
+            initRealtimeSubscription();
+        } else {
+            if (!_usingLivePoll) {
+                if (_rtSocket) { clearTimeout(_rtReconnectTimer); _rtSocket.onclose = null; _rtSocket.close(); _rtSocket = null; }
+                _usingLivePoll = true;
+            }
+            _startLivePoll();
+        }
+    }
+
     function formatPostTime(ts) {
         return new Date(ts).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: true });
     }
@@ -3329,6 +3380,22 @@
                 '<strong class="hl-pct">$1</strong>');
     }
 
+    // checkpoint realtime_tier_gated_poll (2026-12-14) — new-post popup detection for poll-path
+    // viewers, ported from UAT/uat.html:3595-3605. Socket-path viewers keep the socket's own
+    // existing INSERT-based detection (index.html:3247) unchanged; _detectNewParentPosts is
+    // only ever called when _usingLivePoll is true (see fetchUpdates/fetchTradeAlerts below),
+    // so the two mechanisms never fire for the same post.
+    const _seenUpdateIds = { set: null, gen: 0 };
+    const _seenTradeIds  = { set: null, gen: 0 };
+    function _nextGen(seenRef) { return ++seenRef.gen; }
+    function _detectNewParentPosts(parents, seenRef, myGen) {
+        if (myGen !== seenRef.gen) return; // a newer request has started since this one began
+        const currentIds = new Set(parents.map(p => p.id));
+        if (seenRef.set === null) { seenRef.set = currentIds; return; }
+        const newOnes = parents.filter(p => !seenRef.set.has(p.id));
+        seenRef.set = currentIds;
+        newOnes.forEach(p => _triggerAlert(p));
+    }
     let _cachedPosts = null; let _cachedTier = 'free'; let _cachedIsAdmin = false; let _cachedReadMap = {};
     let _localReadCache = {};
     try { _localReadCache = JSON.parse(localStorage.getItem('t2s_read_cache') || '{}'); } catch(e) {}
@@ -4090,6 +4157,9 @@
     async function fetchTradeAlerts() {
         const container = document.getElementById('trade-alert-container');
         if (!container) return;
+        // checkpoint realtime_tier_gated_poll (2026-12-14) — captured synchronously, before any
+        // await in this call, so overlapping calls get correctly-ordered generation numbers.
+        const _myTradeGen = _nextGen(_seenTradeIds);
         if (!container.dataset.loaded) {
             const _ac = _cLoad('t2s_alerts_html');
             if (_ac) { container.innerHTML = _ac; container.dataset.loaded = 'cached'; }
@@ -4146,6 +4216,11 @@
             // T2S-PROD-20260715-005: hide cug_test posts from everyone except CUG mobile and admin
             const _isCugMember = isAdmin || localStorage.getItem('t2s_mobile') === '8888888888';
             if (!_isCugMember) tradeParents.splice(0, tradeParents.length, ...tradeParents.filter(p => p.audience !== 'cug_test'));
+            // checkpoint realtime_tier_gated_poll (2026-12-14) — tradeParents is already
+            // trade_alert-only by its own query; see the matching note in fetchUpdates() above.
+            if (_usingLivePoll) {
+                _detectNewParentPosts(tradeParents, _seenTradeIds, _myTradeGen);
+            }
             const replyMap = {};
             allFollowUps.forEach(r => {
                 if (!replyMap[r.parent_id]) replyMap[r.parent_id] = [];
@@ -5135,6 +5210,9 @@
 
     async function fetchUpdates() {
         const container = document.getElementById('updates-container');
+        // checkpoint realtime_tier_gated_poll (2026-12-14) — captured synchronously, before any
+        // await in this call, so overlapping calls get correctly-ordered generation numbers.
+        const _myUpdateGen = _nextGen(_seenUpdateIds);
         const _uc = _cLoad('t2s_upd_posts_v2', 30 * 60 * 1000);
         // checkpoint updates_tier_flash_fix (2026-12-13) — _cachedTier defaults to 'free' until
         // the real tier is fetched this session, so using it here showed every member (including
@@ -5197,6 +5275,14 @@
             // T2S-PROD-20260715-005: hide cug_test posts from everyone except CUG mobile and admin
             const _isCugUpd = isAdmin || localStorage.getItem('t2s_mobile') === '8888888888';
             if (!_isCugUpd) posts.splice(0, posts.length, ...posts.filter(p => p.audience !== 'cug_test'));
+            // checkpoint realtime_tier_gated_poll (2026-12-14) — only runs for poll-path
+            // viewers; a socket-path viewer's new posts are already announced by the socket's
+            // own detection, so running this unconditionally would fire the alert popup twice
+            // for the same post. Allowlist (not blocklist) matches the socket handler's own
+            // existing type check exactly (index.html:3247) — banner was never included.
+            if (_usingLivePoll) {
+                _detectNewParentPosts(posts.filter(p => !p.parent_id && ['general','market_update'].includes(p.post_type)), _seenUpdateIds, _myUpdateGen);
+            }
 
             let readMap = Object.assign({}, _localReadCache);
             if(memberId) {
@@ -6114,6 +6200,23 @@
                     const member = await _p4('/prod-resolve-member', { member_id: memberId }).catch(() => null);
                     if (await _inactRemovedCheck(member, memberId)) { _inactLogout(); return; }
                     await _inactCheck(token);
+                    // checkpoint realtime_tier_gated_poll (2026-12-14, Codex round 1
+                    // FINDING-001 + post-round-1 FINDING-001) — keeps the socket-vs-poll choice
+                    // in sync with reality in BOTH directions, reusing the /prod-resolve-member
+                    // response already fetched above — no new network call. Downgrade: an
+                    // entitled viewer whose access was revoked mid-session (admin action) stops
+                    // getting raw broadcasts. Upgrade: a genuinely entitled viewer who started
+                    // on the poll ONLY because their one-time page-load lookup happened to fail
+                    // (the only way that can happen — see _applyRtEntitlement's own comment)
+                    // self-corrects to the instant socket as soon as a lookup succeeds, instead
+                    // of staying on the poll for the rest of the session. Checked on the same
+                    // focus/visibility cadence Piece 10 already uses for device-removal
+                    // detection — Tushar's explicit, accepted limitation (2026-12-14): a tab
+                    // that stays continuously open and focused the whole time is not
+                    // re-checked until its next focus/visibility return.
+                    if (member) {
+                        _applyRtEntitlement(member.is_admin === true || member.tier === 'paid' || member.free_access === true);
+                    }
                 }
             } finally { _sessCheckBusy = false; }
         }
@@ -6141,7 +6244,24 @@
             fetchTradeAlerts();
             fetchMarketPreview();
         }
-        initRealtimeSubscription(); // start live connection at page load regardless of which tab opens first
+        // checkpoint realtime_tier_gated_poll (2026-12-14, revised post-round-1 FINDING-001) —
+        // decide once, at page load, which viewers get the instant socket vs the poll.
+        // window._cachedMember was just populated a few lines earlier in this same init
+        // sequence from a real, current database read — reusing it here costs nothing extra
+        // and can't be stale. If that lookup itself failed (window._cachedMember never set),
+        // this starts the viewer on the poll — the safe, least-privilege default, same
+        // convention this file already uses elsewhere on a lookup failure (e.g.
+        // index.html:5235, memberTier falls back to 'free'). A genuinely entitled viewer
+        // affected by a one-time failed lookup is not stuck there: _sessSelfCheck() (below)
+        // calls this same _applyRtEntitlement() on every focus/visibility return and will
+        // upgrade them to the socket as soon as a lookup succeeds — no separate, unreliable
+        // fallback signal needed (an earlier draft tried localStorage's t2s_mode for this;
+        // confirmed by direct reading of login.html that a normal login never actually sets it
+        // to 'paid', only ever to 'free' when needed — that fallback would rarely have worked).
+        const _rtEntitled = window._cachedMember
+            ? (window._cachedMember.is_admin === true || window._cachedMember.tier === 'paid' || window._cachedMember.free_access === true)
+            : false;
+        _applyRtEntitlement(_rtEntitled);
         // Subscribe to push notifications silently after session confirmed
         if (memberId && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
             subscribeToPush().catch(() => {}).finally(() => updateNotifBell());
