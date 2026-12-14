@@ -375,6 +375,16 @@ async function _p4(path,body){
     return await res.json();
   }catch(e){return null;}
 }
+// checkpoint telegram_links_login (2026-12-14) — ported verbatim from UAT's own already-shipped
+// design (UAT/login_uat.html:439-445). All 7 reasons route to @T2Sview — Tushar's explicit,
+// standing instruction: @tusharview is never used anywhere in this app, in any case.
+const _TG_TEXT={blocked:'Hi, my Trade2Spend access is blocked.',suspended:'Hi, my Trade2Spend account is suspended.',pin_locked:'Hi, my Trade2Spend PIN is locked.',pin_help:'Hi, I need help resetting my Trade2Spend PIN.',device:'Hi, my device is restricted on Trade2Spend.',premium:'Hi, I want to join Trade2Spend Premium.',reapply_cooldown:'Hi, my Trade2Spend request was rejected and I need help before the 24-hour wait is over.'};
+function _tgHref(reason,mob){
+  let d=String(mob||'').replace(/\D/g,'');if(d.length===12&&d.startsWith('91'))d=d.slice(2);
+  let t=_TG_TEXT[reason]||'Hi, I need help with the Trade2Spend app.';
+  if(/^\d{10}$/.test(d))t+=' Mobile: +91'+d;
+  return 'https://t.me/T2Sview?text='+encodeURIComponent(t);
+}
 // checkpoint piece11_inactivity_notice (2026-12-13) — ported from UAT's login_uat.html
 // (_actMd/_inactRemovedText/_introInactive/_quickReapplySet/_actLoadStatus), UAT's own
 // localStorage key prefix swapped for Production's own, matching every prior piece's pattern.
@@ -436,12 +446,12 @@ async function submitRegistration(){
     const consentText='I understand that Trade2Spend is not SEBI registered. All trade alerts and posts are for educational purposes only and do not constitute investment advice. I accept full responsibility for my own trading decisions.';
     const r=await _p4('/prod-submit-access-request',{mobile,name,consent_text:consentText,device_id:did,device_type:deviceType});
     if(!r||!r.success){
-      if(r&&r.deviceBlocked){msg.style.display='block';msg.style.color='#dc2626';msg.textContent='This device has been restricted. Contact @tusharview on Telegram.';}
+      if(r&&r.deviceBlocked){msg.style.display='block';msg.style.color='#dc2626';msg.innerHTML='This device has been restricted. Contact <a href="'+_tgHref('device',currentUnregisteredMobile)+'" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@T2Sview</a> on Telegram.';}
       else if(r&&r.rateLimited){msg.style.display='block';msg.style.color='#dc2626';msg.textContent='Too many requests from this device. Try again after 24 hours.';}
-      else if(r&&r.disabled){msg.style.display='block';msg.style.color='#dc2626';msg.textContent='Your account is suspended. Contact @tusharview on Telegram.';}
+      else if(r&&r.disabled){msg.style.display='block';msg.style.color='#dc2626';msg.innerHTML='Your account is suspended. Contact <a href="'+_tgHref('suspended',currentUnregisteredMobile)+'" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@T2Sview</a> on Telegram.';}
       else if(r&&r.alreadyPending){msg.style.display='block';msg.style.color='#d97706';msg.textContent='Your request is already pending. You will be notified once reviewed.';btn.style.display='none';setTimeout(()=>{localStorage.setItem('t2s_mode','free');window.location.href=MAIN_APP_URL;},2500);return;}
       else if(r&&r.rejectedCooldown){msg.style.display='block';msg.style.color='#dc2626';msg.textContent='Please wait 24 hours after rejection before applying again.';}
-      else if(r&&r.blocked){msg.style.display='block';msg.style.color='#dc2626';msg.textContent='Your account is blocked. Contact @tusharview on Telegram.';}
+      else if(r&&r.blocked){msg.style.display='block';msg.style.color='#dc2626';msg.innerHTML='Your account is blocked. Contact <a href="'+_tgHref('blocked',currentUnregisteredMobile)+'" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@T2Sview</a> on Telegram.';}
       else{msg.style.display='block';msg.style.color='#dc2626';msg.textContent='Something went wrong. Please try again.';}
       btn.disabled=false;btn.textContent='Submit Request →';btn.style.opacity='1';
       return;
@@ -608,10 +618,10 @@ async function checkMobile(){
     // checkpoint stage1_core_request_port (2026-12-05) — a number /check-mobile doesn't
     // recognize now leads to the apply-for-free-access screen instead of a dead end, matching
     // UAT's login_uat.html behavior (member.exists===false → screen-intro). Previously this
-    // was always a dead end ("not registered, contact @tusharview") — intentional change, the
+    // was always a dead end ("not registered, contact @T2Sview") — intentional change, the
     // whole point of this checkpoint.
     if(!d.exists){showLoading(false);document.getElementById('mobile-btn').disabled=false;_introInactive(false);_quickReapplySet(null);_openApplyScreen(inp,null);return;}
-    if(d.disabled){errEl.textContent='Your account is suspended. Contact @tusharview on Telegram.';errEl.classList.add('show');showLoading(false);document.getElementById('mobile-btn').disabled=false;return;}
+    if(d.disabled){errEl.innerHTML='Your account is suspended. Contact <a href="'+_tgHref('suspended',inp)+'" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@T2Sview</a> on Telegram.';errEl.classList.add('show');showLoading(false);document.getElementById('mobile-btn').disabled=false;return;}
     // checkpoint stage1_core_request_port (2026-12-05) — additional lookup, ADDITIVE only:
     // /check-mobile above is untouched and still gates exists/disabled/hasPin exactly as
     // before. This second call only adds the tier/free_access data needed for the new
@@ -625,7 +635,7 @@ async function checkMobile(){
     const freeAccess=hasFreeAccessInfo?resolved.free_access:true;
     const freeAccessBlocked=hasFreeAccessInfo?resolved.free_access_blocked:false;
     if(tier!=='paid'&&!freeAccess){
-      if(freeAccessBlocked){errEl.textContent='Your access has been blocked. Contact @tusharview on Telegram.';errEl.classList.add('show');showLoading(false);document.getElementById('mobile-btn').disabled=false;return;}
+      if(freeAccessBlocked){errEl.innerHTML='Your access has been blocked. Contact <a href="'+_tgHref('blocked',inp)+'" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@T2Sview</a> on Telegram.';errEl.classList.add('show');showLoading(false);document.getElementById('mobile-btn').disabled=false;return;}
       const latestReq=await _p4('/prod-access-request-status',{member_id:d.memberId});
       const reqStatus=latestReq&&latestReq.exists?latestReq.status:null;
       if(reqStatus==='pending'){
@@ -635,7 +645,7 @@ async function checkMobile(){
         errEl.textContent='Please wait 24 hours after rejection before applying again.';errEl.classList.add('show');showLoading(false);document.getElementById('mobile-btn').disabled=false;return;
       }
       if(reqStatus==='blocked'&&latestReq.block_reason!=='inactivity'&&latestReq.block_reason!=='removed'){
-        errEl.textContent='Your account is blocked. Contact @tusharview on Telegram.';errEl.classList.add('show');showLoading(false);document.getElementById('mobile-btn').disabled=false;return;
+        errEl.innerHTML='Your account is blocked. Contact <a href="'+_tgHref('blocked',inp)+'" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@T2Sview</a> on Telegram.';errEl.classList.add('show');showLoading(false);document.getElementById('mobile-btn').disabled=false;return;
       }
       showLoading(false);document.getElementById('mobile-btn').disabled=false;
       // checkpoint piece11_inactivity_notice (2026-12-13) — ported from UAT's login_uat.html
@@ -699,7 +709,7 @@ async function verifyPin(){
       if(d.sessionToken)localStorage.setItem('t2s_member_token',d.sessionToken);
       showLoading(false);window.location.href=MAIN_APP_URL;
     }else if(d.disabled){
-      showLoading(false);document.getElementById('pin-err').textContent='Account suspended. Contact @tusharview.';setTimeout(()=>{localStorage.clear();location.reload();},2500);
+      showLoading(false);document.getElementById('pin-err').innerHTML='Account suspended. Contact <a href="'+_tgHref('suspended',currentMobile)+'" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@T2Sview</a>.';setTimeout(()=>{localStorage.clear();location.reload();},2500);
     }else if(d.locked){
       // checkpoint piece9_lockout_countdown (2026-12-13) — this used to set the lock text
       // once and never again, which is exactly why the countdown looked "stuck" live. Now
@@ -749,7 +759,7 @@ function forgotPin(){
   const mid=currentMember?currentMember.id:(localStorage.getItem('t2s_member_id')||null);
   const did=getDeviceId();
   if(!mid){
-    timerEl.innerHTML='Cannot verify your identity. Contact <a href="https://t.me/tusharview" target="_blank" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@tusharview</a> on Telegram.';
+    timerEl.innerHTML='Cannot verify your identity. Contact <a href="'+_tgHref('pin_help',mob)+'" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@T2Sview</a> on Telegram.';
     timerEl.style.display='block';btn.textContent='Submit Reset Request';return;
   }
   Promise.all([
@@ -759,7 +769,7 @@ function forgotPin(){
     if(sessionsResp===null||memberResp===null){btn.disabled=false;btn.style.opacity='1';btn.textContent='Submit Reset Request';return;}
     btn.textContent='Submit Reset Request';btn.onclick=submitPinResetRequest;
     if(!sessionsResp||!sessionsResp.session_exists){
-      timerEl.innerHTML='PIN reset is only allowed from a device you have previously logged in on. Contact <a href="https://t.me/tusharview" target="_blank" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@tusharview</a> on Telegram.';
+      timerEl.innerHTML='PIN reset is only allowed from a device you have previously logged in on. Contact <a href="'+_tgHref('pin_help',mob)+'" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@T2Sview</a> on Telegram.';
       timerEl.style.display='block';btn.disabled=true;btn.style.opacity='0.5';return;
     }
     if(memberResp&&memberResp.exists&&!memberResp.pin_hash){
@@ -840,7 +850,7 @@ async function processSetupPin(){
       // checkpoint pin_reset_device_messaging (2026-12-14) — deviceMismatch/deviceNotRegistered
       // now handled below; the generic message remains only for disabled/pinExistsElsewhere/
       // alreadySet, still correctly out of scope — not what Tushar asked for this time.
-      if(!d.success){showLoading(false);document.getElementById('setup-err').textContent=d.limitReached?'Maximum concurrent login limit reached. Please log out from another device first.':d.deviceMismatch?'Please complete PIN setup from the same device you used to apply for access. Contact @tusharview on Telegram.':d.deviceNotRegistered?'PIN reset is only allowed from a device you have previously logged in on. Contact @tusharview on Telegram.':'Failed to save PIN. Please try again.';setupBuffer='';setupFirstPin='';setupStep=1;updateDots('','sd');return;}
+      if(!d.success){showLoading(false);const _seEl=document.getElementById('setup-err');if(d.limitReached){_seEl.textContent='Maximum concurrent login limit reached. Please log out from another device first.';}else if(d.deviceMismatch){_seEl.innerHTML='Please complete PIN setup from the same device you used to apply for access. Contact <a href="'+_tgHref('pin_help',currentMobile)+'" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@T2Sview</a> on Telegram.';}else if(d.deviceNotRegistered){_seEl.innerHTML='PIN reset is only allowed from a device you have previously logged in on. Contact <a href="'+_tgHref('pin_help',currentMobile)+'" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@T2Sview</a> on Telegram.';}else{_seEl.textContent='Failed to save PIN. Please try again.';}setupBuffer='';setupFirstPin='';setupStep=1;updateDots('','sd');return;}
       if(d.sessionToken)localStorage.setItem('t2s_member_token',d.sessionToken);
       localStorage.setItem('t2s_last_login',Date.now().toString());
       // checkpoint tier_free_access_display_fix (2026-12-06) — same corrected rule as verifyPin()
