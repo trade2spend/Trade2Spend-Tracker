@@ -536,8 +536,8 @@
             <div class="tab" onclick="switchTab('learning', this)">Learning</div>
             <div class="tab" onclick="switchTab('about', this)">Settings</div>
         </div>
-        <!-- Live Banner Ticker — filled by renderLiveTicker(); click opens t.me/tusharview -->
-        <div id="live-ticker-wrap" onclick="window.open('https://t.me/tusharview','_blank')">
+        <!-- Live Banner Ticker — filled by renderLiveTicker(); click opens t.me/T2Sview -->
+        <div id="live-ticker-wrap" onclick="window.open('https://t.me/T2Sview','_blank')">
             <div id="live-ticker-inner">
                 <div id="live-ticker-track"><div id="live-ticker-anim"></div></div>
             </div>
@@ -784,7 +784,7 @@
                 </a>
             </div>
 
-            <a href="https://t.me/tusharview" class="btn-primary" style="text-align:center;">Join Premium → Message @tusharview</a>
+            <a href="https://t.me/T2Sview" data-tg="premium" class="btn-primary" style="text-align:center;">Join Premium → Message @T2Sview</a>
             <a href="https://t.me/trade2spend" class="btn-secondary" style="text-align:center;">Free Telegram Channel @trade2spend</a>
         </div>
     </div>
@@ -799,7 +799,7 @@
         <div class="popup-icon">🔒</div>
         <h3 class="popup-title">Premium Members Only</h3>
         <p class="popup-text">Get real-time trade entries, exact stop loss levels, targets, and detailed analysis — exclusively for premium members.</p>
-        <a href="https://t.me/tusharview" class="btn-primary">Join Premium → Message @tusharview</a>
+        <a href="https://t.me/T2Sview" data-tg="premium" class="btn-primary">Join Premium → Message @T2Sview</a>
         <a href="https://t.me/trade2spend" class="btn-secondary">Join Free Channel</a>
         <!-- checkpoint piece6_request_access_port (2026-12-13) — replaces the old static
              "Request Free Access" link to login.html (checkpoint stage1_core_request_port,
@@ -1286,10 +1286,13 @@
     // throughout, consistently: /uat-* routes -> /prod-* (or plain /verify-pin,/setup-pin,
     // already used by login.html); _VM -> the existing _ACT_VM constant; t2s_uat_* localStorage
     // keys -> the existing t2s_* keys already used elsewhere in this file; @T2Sview/_tgHref(...)
-    // -> plain https://t.me/tusharview links, matching login.html's own existing wording for
-    // each equivalent message; t2s_uat_lock_until's member-scoped locked_mid check dropped —
-    // this file's shared t2s_lock_until key stays unscoped, matching login.html's own existing
-    // check (Codex round 1 finding, piece6_request_access_port review, 2026-12-13).
+    // -> plain https://t.me/tusharview links at the time, matching login.html's own then-current
+    // wording for each equivalent message (checkpoint telegram_links_index, 2026-12-14, reversed
+    // this substitution — both files now use @T2Sview/_tgHref again, Tushar's standing
+    // instruction that @tusharview appears nowhere in this app); t2s_uat_lock_until's
+    // member-scoped locked_mid check dropped — this file's shared t2s_lock_until key stays
+    // unscoped, matching login.html's own existing check (Codex round 1 finding,
+    // piece6_request_access_port review, 2026-12-13).
 
     async function _populateFreeAccessCTA() {
         const cta = document.getElementById('popup-free-access-cta');
@@ -1311,7 +1314,7 @@
             if (!flags || flags.value === false) { cta.innerHTML = ''; return; }
             const m = member && member.exists ? member : {};
             if (m.free_access === true) { cta.innerHTML = `<p style="font-size:0.78rem;color:#059669;background:#f0fdf4;border-radius:10px;padding:9px;margin:0;">✅ You already have free access!</p>`; return; }
-            if (m.free_access_blocked === true) { cta.innerHTML = `<p style="font-size:0.75rem;color:#a8a29e;margin:0;">Access blocked. Contact <a href="https://t.me/tusharview" target="_blank" rel="noopener" style="color:var(--primary);">@tusharview</a>.</p>`; return; }
+            if (m.free_access_blocked === true) { cta.innerHTML = `<p style="font-size:0.75rem;color:#a8a29e;margin:0;">Access blocked. Contact <a href="${_tgHref('blocked',m.mobile)}" target="_blank" rel="noopener" style="color:var(--primary);">@T2Sview</a>.</p>`; return; }
             const lr = await _p4('/prod-access-request-status', { member_id: memberId });
             if (lr && lr.status === 'pending') {
                 cta.innerHTML = `<p style="font-size:0.8rem;color:#059669;background:#f0fdf4;border-radius:10px;padding:9px;margin:0;">⏳ Request pending — you'll be notified when reviewed.</p>`;
@@ -1378,7 +1381,7 @@
         // for consistency.
         const o = document.createElement('div');
         o.style.cssText = 'position:fixed;inset:0;z-index:100000;background:#f6f3ee;display:flex;align-items:center;justify-content:center;padding:24px;font-family:inherit;';
-        o.innerHTML = '<div style="max-width:340px;text-align:center;"><div style="font-size:2rem;margin-bottom:10px;">🚫</div><div style="font-size:1rem;font-weight:700;color:#1a2030;margin-bottom:8px;">Access not available</div><div style="font-size:0.85rem;color:#6b7280;margin-bottom:18px;">Contact <a href="https://t.me/tusharview" style="color:#4a2a78;font-weight:700;">@tusharview</a></div><button onclick="_appBlockedGoLogin()" style="background:#4a2a78;color:#fff;border:none;border-radius:10px;padding:10px 22px;font-size:0.85rem;font-weight:700;cursor:pointer;font-family:inherit;">← Back to Login</button></div>';
+        o.innerHTML = '<div style="max-width:340px;text-align:center;"><div style="font-size:2rem;margin-bottom:10px;">🚫</div><div style="font-size:1rem;font-weight:700;color:#1a2030;margin-bottom:8px;">Access not available</div><div style="font-size:0.85rem;color:#6b7280;margin-bottom:18px;">Contact <a href="'+_tgHref('device',_tgMyMob())+'" style="color:#4a2a78;font-weight:700;">@T2Sview</a></div><button onclick="_appBlockedGoLogin()" style="background:#4a2a78;color:#fff;border:none;border-radius:10px;padding:10px 22px;font-size:0.85rem;font-weight:700;cursor:pointer;font-family:inherit;">← Back to Login</button></div>';
         document.body.appendChild(o);
     }
 
@@ -1450,6 +1453,22 @@
             return await res.json();
         } catch (e) { return null; }
     }
+    // checkpoint telegram_links_index (2026-12-14) — ported from UAT's own already-shipped
+    // design (UAT/uat.html:1912-1928). All 7 reasons route to @T2Sview — Tushar's explicit,
+    // standing instruction: @tusharview is never used anywhere in this app, in any case.
+    const _TG_TEXT = { blocked: 'Hi, my Trade2Spend access is blocked.', suspended: 'Hi, my Trade2Spend account is suspended.', pin_locked: 'Hi, my Trade2Spend PIN is locked.', pin_help: 'Hi, I need help resetting my Trade2Spend PIN.', device: 'Hi, my device is restricted on Trade2Spend.', premium: 'Hi, I want to join Trade2Spend Premium.', reapply_cooldown: 'Hi, my Trade2Spend request was rejected and I need help before the 24-hour wait is over.' };
+    function _tgHref(reason, mob) {
+        let d = String(mob || '').replace(/\D/g, ''); if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
+        let t = _TG_TEXT[reason] || 'Hi, I need help with the Trade2Spend app.';
+        if (/^\d{10}$/.test(d)) t += ' Mobile: +91' + d;
+        return 'https://t.me/T2Sview?text=' + encodeURIComponent(t);
+    }
+    function _tgMyMob() { try { return localStorage.getItem('t2s_mobile') || ''; } catch (e) { return ''; } }
+    // Fixed links in the page (Join Premium) get their message at tap time, so the number is current.
+    document.addEventListener('click', function (e) {
+        const a = e.target && e.target.closest ? e.target.closest('a[data-tg]') : null;
+        if (a) a.href = _tgHref(a.getAttribute('data-tg'), _tgMyMob());
+    }, true);
     // checkpoint piece6_request_access_port (2026-12-13) — never offer PIN entry or setup to
     // a member who hasn't actually been approved yet; ported from UAT's _faApprovalGate.
     // Returns {gate:'approved'} — proceed to PIN entry/setup as before.
@@ -1465,10 +1484,10 @@
         if (!req.exists) return { gate: 'apply' };
         if (req.status === 'pending') return { gate: 'blocked', message: 'Your request is already pending. You will be notified once reviewed.' };
         if (req.status === 'rejected' && req.last_rejected_at && new Date() < new Date(new Date(req.last_rejected_at).getTime() + 24 * 3600000)) {
-            return { gate: 'blocked', message: 'Please wait 24 hours after rejection before applying again. <a href="https://t.me/tusharview" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">Contact @tusharview</a> if you need help.' };
+            return { gate: 'blocked', message: 'Please wait 24 hours after rejection before applying again. <a href="'+_tgHref('reapply_cooldown',member.mobile)+'" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">Contact @T2Sview</a> if you need help.' };
         }
         if (req.status === 'blocked' && req.block_reason !== 'inactivity' && req.block_reason !== 'removed') {
-            return { gate: 'blocked', message: 'Your account is blocked. <a href="https://t.me/tusharview" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">Contact @tusharview</a> on Telegram.' };
+            return { gate: 'blocked', message: 'Your account is blocked. <a href="'+_tgHref('blocked',member.mobile)+'" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">Contact @T2Sview</a> on Telegram.' };
         }
         return { gate: 'apply' };
     }
@@ -1519,7 +1538,7 @@
             _faPinBuffer = ''; _faUpdateDots('');
             if (d.locked) {
                 const lu = new Date(d.locked_until); const mins = Math.max(1, Math.ceil((lu - new Date()) / 60000));
-                document.getElementById('fa-pin-err').innerHTML = `Account locked — ${mins} min remaining. <a href="https://t.me/tusharview" target="_blank" style="color:#4a2a78;font-weight:700;text-decoration:underline;">Contact @tusharview</a> to unlock.`;
+                document.getElementById('fa-pin-err').innerHTML = `Account locked — ${mins} min remaining. <a href="${_tgHref('pin_locked',_faPendingMember.mobile)}" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">Contact @T2Sview</a> to unlock.`;
                 document.getElementById('fa-pin-section').querySelectorAll('button').forEach(b => b.disabled = true);
                 let _faUBtn=document.getElementById('fa-pin-unlock-btn');
                 if(!_faUBtn){_faUBtn=document.createElement('button');_faUBtn.id='fa-pin-unlock-btn';_faUBtn.style.cssText='margin-top:8px;padding:8px 18px;background:#4a2a78;color:#fff;border:none;border-radius:8px;font-size:12px;font-weight:600;font-family:inherit;cursor:pointer;width:100%;';_faUBtn.textContent='🔓 Request Unlock';_faUBtn.onclick=_faRequestUnlock;document.getElementById('fa-pin-section').appendChild(_faUBtn);}
@@ -1557,8 +1576,13 @@
         const btn=document.getElementById('fa-pin-unlock-btn');
         const errEl=document.getElementById('fa-pin-err');
         const lastAt=parseInt(localStorage.getItem('t2s_unlock_req_at')||'0');
+        // checkpoint telegram_links_index (2026-12-14, Codex round 1 FINDING-001) — _faPendingMember
+        // can be null here (see mid below); fall back to the form's own live mobile input (the
+        // same source this function's own audit event already uses) so the Telegram message
+        // never loses the number the member just typed.
+        const _tgUnlockMob=(_faPendingMember&&_faPendingMember.mobile)||(document.getElementById('fa-mobile-input')?.value||'');
         if(lastAt&&Date.now()-lastAt<2*60*60*1000){
-            errEl.innerHTML='Unlock request already submitted. <a href="https://t.me/tusharview" target="_blank" style="color:#4a2a78;font-weight:700;text-decoration:underline;">Contact @tusharview</a> if needed.';
+            errEl.innerHTML='Unlock request already submitted. <a href="'+_tgHref('pin_locked',_tgUnlockMob)+'" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">Contact @T2Sview</a> if needed.';
             if(btn){btn.textContent='Request Submitted';btn.disabled=true;btn.style.opacity='0.5';}return;
         }
         if(btn){btn.disabled=true;btn.textContent='Sending…';}
@@ -1568,7 +1592,7 @@
             if(!_ur||!_ur.success)throw new Error('audit_write_failed');
             localStorage.setItem('t2s_unlock_req_at',Date.now().toString());
             errEl.style.color='#059669';
-            errEl.innerHTML='✓ Unlock request sent. <a href="https://t.me/tusharview" target="_blank" style="color:#4a2a78;font-weight:700;text-decoration:underline;">Contact @tusharview</a> if needed.';
+            errEl.innerHTML='✓ Unlock request sent. <a href="'+_tgHref('pin_locked',_tgUnlockMob)+'" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">Contact @T2Sview</a> if needed.';
             if(btn){btn.textContent='Request Submitted';btn.disabled=true;btn.style.opacity='0.5';}
         }catch(e){
             if(btn){btn.disabled=false;btn.textContent='🔓 Request Unlock';}
@@ -1599,9 +1623,9 @@
             if (!d.success) {
                 const _faPinErrEl = document.getElementById('fa-pin-err');
                 if (d.deviceMismatch) {
-                    _faPinErrEl.innerHTML = 'Please complete PIN setup from the same device you used to apply for access. <a href="https://t.me/tusharview" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">Contact @tusharview</a> if you need help.';
+                    _faPinErrEl.innerHTML = 'Please complete PIN setup from the same device you used to apply for access. <a href="'+_tgHref('pin_help',_faPendingMember.mobile)+'" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">Contact @T2Sview</a> if you need help.';
                 } else if (d.deviceNotRegistered) {
-                    _faPinErrEl.innerHTML = 'This PIN reset can only be completed from your previously registered device. <a href="https://t.me/tusharview" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">Contact @tusharview</a> if you need help.';
+                    _faPinErrEl.innerHTML = 'This PIN reset can only be completed from your previously registered device. <a href="'+_tgHref('pin_help',_faPendingMember.mobile)+'" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">Contact @T2Sview</a> if you need help.';
                 } else {
                     _faPinErrEl.textContent = d.limitReached ? 'Maximum concurrent login limit reached. Log out from another device first.' : 'Error saving PIN. Try again.';
                 }
@@ -1690,9 +1714,9 @@
             const _faMember = await _p4('/prod-resolve-member', { mobile: '+91' + mob });
             if (_faMember && _faMember.exists) {
                 const _faMid = _faMember.id;
-                if (_faMember.status === 'disabled') { hint.style.color='#dc2626'; hint.innerHTML='This account is suspended. Contact <a href="https://t.me/tusharview" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@tusharview</a> on Telegram.'; _faMobileBlocked=true; _faCheckEnable(); return; }
+                if (_faMember.status === 'disabled') { hint.style.color='#dc2626'; hint.innerHTML='This account is suspended. Contact <a href="'+_tgHref('suspended',mob)+'" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@T2Sview</a> on Telegram.'; _faMobileBlocked=true; _faCheckEnable(); return; }
                 const _faReqActive=parseInt(localStorage.getItem('t2s_unlock_req_at')||'0')&&Date.now()-parseInt(localStorage.getItem('t2s_unlock_req_at')||'0')<2*60*60*1000;
-                function _faSetLockHint(mins){if(hint){hint.style.color='#dc2626';hint.innerHTML=_faReqActive?`Unlock request submitted — waiting for admin. ${mins} min remaining.`:`Account locked — ${mins} min remaining. <a href="https://t.me/tusharview" target="_blank" style="color:#4a2a78;font-weight:700;text-decoration:underline;">Contact @tusharview</a> on Telegram.`;}_faMobileBlocked=true;_faCheckEnable();}
+                function _faSetLockHint(mins){if(hint){hint.style.color='#dc2626';hint.innerHTML=_faReqActive?`Unlock request submitted — waiting for admin. ${mins} min remaining.`:`Account locked — ${mins} min remaining. <a href="${_tgHref('pin_locked',mob)}" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">Contact @T2Sview</a> on Telegram.`;}_faMobileBlocked=true;_faCheckEnable();}
                 const _faLockLs=localStorage.getItem('t2s_lock_until');
                 if(_faLockLs&&new Date()<new Date(_faLockLs)){const _faMinsLs=Math.max(1,Math.ceil((new Date(_faLockLs)-new Date())/60000));_faSetLockHint(_faMinsLs);return;}
                 const _faLockRow=await _p4('/prod-lock-status',{member_id:_faMid,device_id:localStorage.getItem('t2s_device_id')||_faGetDeviceId()});
@@ -1722,7 +1746,7 @@
                         if (hint) {
                             hint.style.color = '#dc2626';
                             hint.innerHTML = _faDc === 'mismatch'
-                                ? 'Please complete PIN setup from the same device you used to apply for access. Contact <a href="https://t.me/tusharview" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@tusharview</a> on Telegram if you need help.'
+                                ? 'Please complete PIN setup from the same device you used to apply for access. Contact <a href="'+_tgHref('pin_help',mob)+'" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@T2Sview</a> on Telegram if you need help.'
                                 : 'Unable to verify. Check your connection and try again.';
                         }
                         _faCheckEnable();
@@ -1805,7 +1829,7 @@
                     return;
                 }
                 if (m.exists) {
-                    if (m.status === 'disabled') { if (msg) { msg.style.display='block'; msg.style.color='#dc2626'; msg.innerHTML='This account is suspended. Contact <a href="https://t.me/tusharview" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@tusharview</a> on Telegram.'; } if (btn) { btn.disabled=false; btn.textContent='Submit Request →'; btn.style.opacity='1'; } return; }
+                    if (m.status === 'disabled') { if (msg) { msg.style.display='block'; msg.style.color='#dc2626'; msg.innerHTML='This account is suspended. Contact <a href="'+_tgHref('suspended',mob)+'" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@T2Sview</a> on Telegram.'; } if (btn) { btn.disabled=false; btn.textContent='Submit Request →'; btn.style.opacity='1'; } return; }
                     const _faGate2 = await _faApprovalGate(m);
                     if (_faGate2.gate === 'blocked') {
                         if (msg) { msg.style.display='block'; msg.style.color='#dc2626'; msg.innerHTML=_faGate2.message; }
@@ -1825,7 +1849,7 @@
                                 if (msg) {
                                     msg.style.display='block'; msg.style.color='#dc2626';
                                     msg.innerHTML = _faDc2 === 'mismatch'
-                                        ? 'Please complete PIN setup from the same device you used to apply for access. Contact <a href="https://t.me/tusharview" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@tusharview</a> on Telegram if you need help.'
+                                        ? 'Please complete PIN setup from the same device you used to apply for access. Contact <a href="'+_tgHref('pin_help',mob)+'" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@T2Sview</a> on Telegram if you need help.'
                                         : 'Unable to verify. Check your connection and try again.';
                                 }
                                 return;
@@ -1862,9 +1886,9 @@
                 msg.style.display='block'; msg.style.color='#dc2626';
                 if (r && r.alreadyPending) { msg.textContent='Your request is already pending. You will be notified once reviewed.'; if (r.member_id) { localStorage.setItem('t2s_member_id', r.member_id); localStorage.removeItem('t2s_upd_posts_v2'); } } // checkpoint updates_tier_flash_fix (2026-12-13) — identity just changed, never let a prior cache survive it
                 else if (r && r.rejectedCooldown) msg.textContent='Please wait 24 hours after rejection before applying again.';
-                else if (r && r.blocked) msg.innerHTML='Your account is blocked. Contact <a href="https://t.me/tusharview" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@tusharview</a> on Telegram.';
-                else if (r && r.disabled) msg.innerHTML='This account is suspended. Contact <a href="https://t.me/tusharview" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@tusharview</a> on Telegram.';
-                else if (r && r.deviceBlocked) msg.textContent='This device has been restricted. Contact @tusharview on Telegram.';
+                else if (r && r.blocked) msg.innerHTML='Your account is blocked. Contact <a href="'+_tgHref('blocked',resolvedMobile)+'" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@T2Sview</a> on Telegram.';
+                else if (r && r.disabled) msg.innerHTML='This account is suspended. Contact <a href="'+_tgHref('suspended',resolvedMobile)+'" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@T2Sview</a> on Telegram.';
+                else if (r && r.deviceBlocked) msg.innerHTML='This device has been restricted. Contact <a href="'+_tgHref('device',resolvedMobile)+'" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@T2Sview</a> on Telegram.';
                 else if (r && r.rateLimited) msg.textContent='Too many requests from this device. Please try again later.';
                 else if (r && r.requestsDisabled) msg.textContent='Requests are temporarily paused. Please try again later.';
                 else msg.textContent='Could not submit your request. Please try again.';
@@ -2896,7 +2920,7 @@
                                 <span class="metric-value ${pnlClass}">${pnlValue}</span>
                             </div>
                             <div class="metric-col" style="display:flex;flex-direction:column;justify-content:flex-end;">
-                                <div class="rationale-box" onclick="window.open('https://t.me/tusharview','_blank')" style="margin:0;padding:5px 8px;border-radius:6px;cursor:pointer;">
+                                <div class="rationale-box" onclick="window.open(_tgHref('premium',_tgMyMob()),'_blank')" style="margin:0;padding:5px 8px;border-radius:6px;cursor:pointer;">
                                     <span class="rationale-text" style="font-size:0.7rem;">Why?</span>
                                     <span class="rationale-lock" style="font-size:0.68rem;">🔒 Premium Only</span>
                                 </div>
