@@ -1,22 +1,22 @@
 {
-  "marketOpen": false,
-  "lastUpdated": "2026-12-11T10:16:13.194Z",
+  "marketOpen": true,
+  "lastUpdated": "2026-12-14T03:45:07.197Z",
   "dataSource": "broker",
   "indices": {
     "NIFTY": {
-      "price": 25942.9,
-      "change": 223.45,
-      "changePct": 0.87
+      "price": 26027.6,
+      "change": 105.8,
+      "changePct": 0.41
     },
     "SENSEX": {
-      "price": 84655.83,
-      "change": 816.06,
-      "changePct": 0.97
+      "price": 84909.72,
+      "change": 304.53,
+      "changePct": 0.36
     },
     "BANKNIFTY": {
-      "price": 64603,
-      "change": 733.45,
-      "changePct": 1.15
+      "price": 64604.65,
+      "change": 51.75,
+      "changePct": 0.08
     }
   },
   "indexSources": {
@@ -283,88 +283,5 @@
       "change": 0
     }
   ],
-  "losers": [
-    {
-      "symbol": "DRREDDY",
-      "price": 1367.8,
-      "change": -3.47
-    },
-    {
-      "symbol": "INFY",
-      "price": 1204,
-      "change": -1.95
-    },
-    {
-      "symbol": "ADANIENT",
-      "price": 2475.4,
-      "change": -1.48
-    },
-    {
-      "symbol": "HCLTECH",
-      "price": 1536.1,
-      "change": -1.31
-    },
-    {
-      "symbol": "HINDUNILVR",
-      "price": 2198.8,
-      "change": -0.95
-    },
-    {
-      "symbol": "ONGC",
-      "price": 219.29,
-      "change": -0.95
-    },
-    {
-      "symbol": "TCS",
-      "price": 2646.6,
-      "change": -0.88
-    },
-    {
-      "symbol": "TRENT",
-      "price": 3225,
-      "change": -0.64
-    },
-    {
-      "symbol": "JSWSTEEL",
-      "price": 1307.2,
-      "change": -0.59
-    },
-    {
-      "symbol": "ADANIPORTS",
-      "price": 1872.6,
-      "change": -0.54
-    },
-    {
-      "symbol": "HINDALCO",
-      "price": 905.45,
-      "change": -0.54
-    },
-    {
-      "symbol": "TATASTEEL",
-      "price": 161.3,
-      "change": -0.53
-    },
-    {
-      "symbol": "GRASIM",
-      "price": 3156.3,
-      "change": -0.47
-    },
-    {
-      "symbol": "SBILIFE",
-      "price": 1787,
-      "change": -0.14
-    },
-    {
-      "symbol": "ULTRACEMCO",
-      "price": 12200,
-      "change": -0.12
-    },
-    {
-      "symbol": "TITAN",
-      "price": 4811.8,
-      "change": -0.04
-    }
-  ],
-  "optionHighs": {},
-  "optionLows": {}
+  "losers": []
 }
