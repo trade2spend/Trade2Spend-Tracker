@@ -837,7 +837,10 @@ async function processSetupPin(){
       // as the verifyPin() fix — not expanding to the other distinct failure reasons this route
       // can return (disabled/deviceMismatch/pinExistsElsewhere/alreadySet), which are a separate,
       // unrequested scope.
-      if(!d.success){showLoading(false);document.getElementById('setup-err').textContent=d.limitReached?'Maximum concurrent login limit reached. Please log out from another device first.':'Failed to save PIN. Please try again.';setupBuffer='';setupFirstPin='';setupStep=1;updateDots('','sd');return;}
+      // checkpoint pin_reset_device_messaging (2026-12-14) — deviceMismatch/deviceNotRegistered
+      // now handled below; the generic message remains only for disabled/pinExistsElsewhere/
+      // alreadySet, still correctly out of scope — not what Tushar asked for this time.
+      if(!d.success){showLoading(false);document.getElementById('setup-err').textContent=d.limitReached?'Maximum concurrent login limit reached. Please log out from another device first.':d.deviceMismatch?'Please complete PIN setup from the same device you used to apply for access. Contact @tusharview on Telegram.':d.deviceNotRegistered?'PIN reset is only allowed from a device you have previously logged in on. Contact @tusharview on Telegram.':'Failed to save PIN. Please try again.';setupBuffer='';setupFirstPin='';setupStep=1;updateDots('','sd');return;}
       if(d.sessionToken)localStorage.setItem('t2s_member_token',d.sessionToken);
       localStorage.setItem('t2s_last_login',Date.now().toString());
       // checkpoint tier_free_access_display_fix (2026-12-06) — same corrected rule as verifyPin()
