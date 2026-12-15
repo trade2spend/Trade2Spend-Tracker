@@ -1,22 +1,22 @@
 {
   "marketOpen": true,
-  "lastUpdated": "2026-12-15T04:15:54.874Z",
+  "lastUpdated": "2026-12-15T04:31:08.309Z",
   "dataSource": "broker",
   "indices": {
     "NIFTY": {
-      "price": 25897.9,
-      "change": -33.6,
-      "changePct": -0.13
+      "price": 25857.55,
+      "change": -73.95,
+      "changePct": -0.29
     },
     "SENSEX": {
-      "price": 84504.47,
-      "change": -98.08,
-      "changePct": -0.12
+      "price": 84341.57,
+      "change": -260.98,
+      "changePct": -0.31
     },
     "BANKNIFTY": {
-      "price": 64554.85,
-      "change": 163.2,
-      "changePct": 0.25
+      "price": 64379.6,
+      "change": -12.05,
+      "changePct": -0.02
     }
   },
   "indexSources": {
@@ -26,91 +26,66 @@
   },
   "breadth": {
     "nifty50": {
-      "advancing": 20,
-      "declining": 30,
+      "advancing": 15,
+      "declining": 35,
       "unchanged": 1
     }
   },
   "gainers": [
     {
       "symbol": "TITAN",
-      "price": 4824.9,
-      "change": 1.17
-    },
-    {
-      "symbol": "HDFCBANK",
-      "price": 884.15,
-      "change": 1.05
-    },
-    {
-      "symbol": "APOLLOHOSP",
-      "price": 9496.5,
-      "change": 0.6
+      "price": 4799.1,
+      "change": 0.63
     },
     {
       "symbol": "TECHM",
-      "price": 954.55,
-      "change": 0.58
-    },
-    {
-      "symbol": "TATACONSUM",
-      "price": 1150.2,
-      "change": 0.55
-    },
-    {
-      "symbol": "SBILIFE",
-      "price": 1783.3,
-      "change": 0.52
-    },
-    {
-      "symbol": "GRASIM",
-      "price": 3138.7,
-      "change": 0.51
-    },
-    {
-      "symbol": "ETERNAL",
-      "price": 407.2,
-      "change": 0.47
+      "price": 954.05,
+      "change": 0.53
     },
     {
       "symbol": "TCS",
-      "price": 2626.8,
-      "change": 0.47
+      "price": 2628,
+      "change": 0.52
+    },
+    {
+      "symbol": "HDFCBANK",
+      "price": 879.4,
+      "change": 0.5
+    },
+    {
+      "symbol": "APOLLOHOSP",
+      "price": 9486,
+      "change": 0.49
+    },
+    {
+      "symbol": "TATACONSUM",
+      "price": 1148.7,
+      "change": 0.42
+    },
+    {
+      "symbol": "GRASIM",
+      "price": 3135.8,
+      "change": 0.41
+    },
+    {
+      "symbol": "SBILIFE",
+      "price": 1780.9,
+      "change": 0.39
     },
     {
       "symbol": "AXISBANK",
-      "price": 1469.5,
-      "change": 0.45
+      "price": 1466.5,
+      "change": 0.25
     },
     {
-      "symbol": "EICHERMOT",
-      "price": 8350,
-      "change": 0.26
+      "symbol": "ETERNAL",
+      "price": 406.15,
+      "change": 0.21
     },
     {
-      "symbol": "HDFCLIFE",
-      "price": 603.75,
-      "change": 0.26
-    },
-    {
-      "symbol": "LT",
-      "price": 4183.8,
-      "change": 0.2
-    },
-    {
-      "symbol": "BAJAJFINSV",
-      "price": 1894.7,
-      "change": 0.2
-    },
-    {
-      "symbol": "ULTRACEMCO",
-      "price": 12240,
+      "symbol": "HINDUNILVR",
+      "price": 2188.2,
       "change": 0.16
-    },
-    {
-      "symbol": "BHARTIARTL",
-      "price": 2019.1,
-      "change": 0.14
     },
     {
       "symbol": "INDIGO",
@@ -118,171 +93,196 @@
       "change": 0.1
     },
     {
-      "symbol": "MARUTI",
-      "price": 13663,
+      "symbol": "BAJAJFINSV",
+      "price": 1892,
       "change": 0.06
     },
     {
       "symbol": "ADANIENT",
-      "price": 2467.3,
+      "price": 2467.2,
       "change": 0.05
     },
     {
-      "symbol": "HINDUNILVR",
-      "price": 2184.9,
+      "symbol": "BHARTIARTL",
+      "price": 2016.2,
       "change": 0
     }
   ],
   "losers": [
     {
       "symbol": "INFY",
-      "price": 1172.8,
-      "change": -1.38
+      "price": 1168.7,
+      "change": -1.72
     },
     {
       "symbol": "POWERGRID",
-      "price": 265.05,
-      "change": -1.19
+      "price": 264.3,
+      "change": -1.47
     },
     {
       "symbol": "BEL",
-      "price": 419.4,
-      "change": -1.18
+      "price": 419.6,
+      "change": -1.13
     },
     {
       "symbol": "M&M",
-      "price": 3490.1,
-      "change": -0.99
-    },
-    {
-      "symbol": "BSE",
-      "price": 4082.9,
-      "change": -0.88
-    },
-    {
-      "symbol": "JSWSTEEL",
-      "price": 1299,
-      "change": -0.78
-    },
-    {
-      "symbol": "HINDALCO",
-      "price": 917.6,
-      "change": -0.77
-    },
-    {
-      "symbol": "ONGC",
-      "price": 218.37,
-      "change": -0.74
-    },
-    {
-      "symbol": "COALINDIA",
-      "price": 385.05,
-      "change": -0.7
-    },
-    {
-      "symbol": "SHRIRAMFIN",
-      "price": 891.85,
-      "change": -0.68
-    },
-    {
-      "symbol": "SUNPHARMA",
-      "price": 1978.4,
-      "change": -0.63
-    },
-    {
-      "symbol": "HCLTECH",
-      "price": 1511.7,
-      "change": -0.61
+      "price": 3488.5,
+      "change": -1.04
     },
     {
       "symbol": "KOTAKBANK",
-      "price": 519.35,
-      "change": -0.58
-    },
-    {
-      "symbol": "NTPC",
-      "price": 317.35,
-      "change": -0.52
-    },
-    {
-      "symbol": "RELIANCE",
-      "price": 1277.5,
-      "change": -0.48
-    },
-    {
-      "symbol": "ASIANPAINT",
-      "price": 2616.5,
-      "change": -0.46
-    },
-    {
-      "symbol": "ICICIBANK",
-      "price": 1670.8,
-      "change": -0.45
-    },
-    {
-      "symbol": "TMPV",
-      "price": 261.7,
-      "change": -0.42
-    },
-    {
-      "symbol": "TATASTEEL",
-      "price": 160.34,
-      "change": -0.41
+      "price": 517.25,
+      "change": -0.99
     },
     {
       "symbol": "MAXHEALTH",
-      "price": 1089.9,
-      "change": -0.4
+      "price": 1084,
+      "change": -0.94
+    },
+    {
+      "symbol": "BSE",
+      "price": 4082,
+      "change": -0.9
+    },
+    {
+      "symbol": "ICICIBANK",
+      "price": 1663.6,
+      "change": -0.88
+    },
+    {
+      "symbol": "HINDALCO",
+      "price": 916.55,
+      "change": -0.88
+    },
+    {
+      "symbol": "TMPV",
+      "price": 260.65,
+      "change": -0.82
+    },
+    {
+      "symbol": "ONGC",
+      "price": 218.28,
+      "change": -0.78
+    },
+    {
+      "symbol": "JSWSTEEL",
+      "price": 1299.2,
+      "change": -0.76
+    },
+    {
+      "symbol": "HCLTECH",
+      "price": 1510.1,
+      "change": -0.72
+    },
+    {
+      "symbol": "ASIANPAINT",
+      "price": 2611.4,
+      "change": -0.66
     },
     {
       "symbol": "ADANIPORTS",
-      "price": 1855.2,
-      "change": -0.39
-    },
-    {
-      "symbol": "CIPLA",
-      "price": 1503.2,
-      "change": -0.35
-    },
-    {
-      "symbol": "BAJAJ-AUTO",
-      "price": 10600,
-      "change": -0.31
-    },
-    {
-      "symbol": "JIOFIN",
-      "price": 211.98,
-      "change": -0.24
-    },
-    {
-      "symbol": "BAJFINANCE",
-      "price": 1101,
-      "change": -0.23
+      "price": 1850.2,
+      "change": -0.66
     },
     {
       "symbol": "TRENT",
-      "price": 3157,
-      "change": -0.22
+      "price": 3145.8,
+      "change": -0.58
+    },
+    {
+      "symbol": "COALINDIA",
+      "price": 385.7,
+      "change": -0.53
+    },
+    {
+      "symbol": "NTPC",
+      "price": 317.3,
+      "change": -0.53
+    },
+    {
+      "symbol": "BAJFINANCE",
+      "price": 1097.9,
+      "change": -0.51
+    },
+    {
+      "symbol": "SHRIRAMFIN",
+      "price": 893.4,
+      "change": -0.51
+    },
+    {
+      "symbol": "HDFCLIFE",
+      "price": 599.2,
+      "change": -0.5
+    },
+    {
+      "symbol": "TATASTEEL",
+      "price": 160.32,
+      "change": -0.42
+    },
+    {
+      "symbol": "RELIANCE",
+      "price": 1278.4,
+      "change": -0.41
+    },
+    {
+      "symbol": "JIOFIN",
+      "price": 211.68,
+      "change": -0.38
+    },
+    {
+      "symbol": "CIPLA",
+      "price": 1502.9,
+      "change": -0.37
+    },
+    {
+      "symbol": "ULTRACEMCO",
+      "price": 12180,
+      "change": -0.33
     },
     {
       "symbol": "SBIN",
-      "price": 1124.6,
-      "change": -0.22
+      "price": 1123.8,
+      "change": -0.29
     },
     {
       "symbol": "ITC",
-      "price": 300.25,
-      "change": -0.12
+      "price": 299.8,
+      "change": -0.27
+    },
+    {
+      "symbol": "BAJAJ-AUTO",
+      "price": 10606,
+      "change": -0.25
+    },
+    {
+      "symbol": "SUNPHARMA",
+      "price": 1986.8,
+      "change": -0.21
     },
     {
       "symbol": "NESTLEIND",
-      "price": 1287.1,
-      "change": -0.02
+      "price": 1285,
+      "change": -0.18
+    },
+    {
+      "symbol": "MARUTI",
+      "price": 13641,
+      "change": -0.1
+    },
+    {
+      "symbol": "LT",
+      "price": 4173,
+      "change": -0.06
+    },
+    {
+      "symbol": "EICHERMOT",
+      "price": 8323.5,
+      "change": -0.05
     },
     {
       "symbol": "DRREDDY",
-      "price": 1372.4,
-      "change": -0.01
+      "price": 1372.1,
+      "change": -0.04
     }
   ]
 }
