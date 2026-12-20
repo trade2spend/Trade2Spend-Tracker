@@ -8265,14 +8265,20 @@ Rules: "find" must appear exactly once in the snippet. Minimal change only. If s
             const priorThisDevice = await sbFetch(`audit_log?event_type=eq.login_success&member_id=eq.${memberId}&device_id=eq.${deviceId}&select=id&limit=1`);
             if (!Array.isArray(priorThisDevice)) { res.end(JSON.stringify({ success: false, error: 'pin_check_failed' })); return; }
             if (!priorThisDevice.length) { res.end(JSON.stringify({ success: false, deviceNotRegistered: true })); return; }
-          } else {
-            const priorReqs = await sbFetch(`access_requests?member_id=eq.${memberId}&select=device_id`);
-            if (!Array.isArray(priorReqs)) { res.end(JSON.stringify({ success: false, error: 'pin_check_failed' })); return; }
-            const priorReqsWithDevice = priorReqs.filter(r => r.device_id);
-            if (priorReqsWithDevice.length && !priorReqsWithDevice.some(r => r.device_id === deviceId)) {
-              res.end(JSON.stringify({ success: false, deviceMismatch: true })); return;
-            }
           }
+          // checkpoint free_tier_device_check_removal (2026-12-20, Tushar's explicit decision) —
+          // true first-time setup (no prior login_success) no longer checks access_requests'
+          // device_id at all. getDeviceId() is a per-browser localStorage token, not a hardware
+          // ID — a different browser, an in-app browser opened from a shared link, or a cleared
+          // cache all produce a different token on the same physical phone, and the "waiting for
+          // approval" screen has no live reconnect, so the member is routinely expected to come
+          // back later through a different context. That made deviceMismatch a structural false-
+          // lockout, not a rare edge case. First-time setup is now treated exactly like an
+          // admin-added paid member (zero access_requests rows) already was: unlocked from any
+          // device, relying on the admin's manual request review as the real gate. Rollback:
+          // restore the removed `else { ... }` block (read access_requests?member_id=...&
+          // select=device_id, reject with deviceMismatch:true if the calling device_id doesn't
+          // match any row that has one).
 
           // checkpoint device_limit_atomic (2026-12-04) — unchanged: the 2-device check still
           // runs inside withProdMemberDeviceLock, closing the concurrent-request race.
