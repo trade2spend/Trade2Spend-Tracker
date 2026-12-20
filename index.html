@@ -1741,17 +1741,8 @@
                     if (hint) { hint.style.color = '#4a2a78'; hint.textContent = 'Registered member — enter your PIN below.'; }
                     _faShowPinSection(_faMember, 'Enter your PIN to continue');
                 } else {
-                    const _faDc = await _faSetupDeviceCheck(_faMid, _faGetDeviceId());
-                    if (_faDc !== 'ok') {
-                        if (hint) {
-                            hint.style.color = '#dc2626';
-                            hint.innerHTML = _faDc === 'mismatch'
-                                ? 'Please complete PIN setup from the same device you used to apply for access. Contact <a href="'+_tgHref('pin_help',mob)+'" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@T2Sview</a> on Telegram if you need help.'
-                                : 'Unable to verify. Check your connection and try again.';
-                        }
-                        _faCheckEnable();
-                        return;
-                    }
+                    // checkpoint free_tier_device_check_removal (2026-12-20) — device precheck
+                    // removed (was _faSetupDeviceCheck); see same checkpoint in server.js.
                     if (hint) { hint.style.color = '#4a2a78'; hint.textContent = 'Registered member — set up your PIN below.'; }
                     _faShowPinSetup(_faMember, 'Create your 4-digit PIN');
                 }
@@ -1844,16 +1835,9 @@
                         if (m.pin_hash) {
                             _faShowPinSection(m, 'Enter your PIN to continue');
                         } else {
-                            const _faDc2 = await _faSetupDeviceCheck(m.id, deviceId);
-                            if (_faDc2 !== 'ok') {
-                                if (msg) {
-                                    msg.style.display='block'; msg.style.color='#dc2626';
-                                    msg.innerHTML = _faDc2 === 'mismatch'
-                                        ? 'Please complete PIN setup from the same device you used to apply for access. Contact <a href="'+_tgHref('pin_help',mob)+'" target="_blank" rel="noopener" style="color:#4a2a78;font-weight:700;text-decoration:underline;">@T2Sview</a> on Telegram if you need help.'
-                                        : 'Unable to verify. Check your connection and try again.';
-                                }
-                                return;
-                            }
+                            // checkpoint free_tier_device_check_removal (2026-12-20) — device
+                            // precheck removed (was _faSetupDeviceCheck); see same checkpoint
+                            // in server.js.
                             _faShowPinSetup(m, 'Create your 4-digit PIN');
                         }
                         return;
@@ -5845,9 +5829,20 @@
         }
     }
 
+    // checkpoint notif_install_guide (2026-12-20) — a non-standalone session (regular
+    // browser tab, not added to home screen) is routed into the illustrated install
+    // guide instead of straight into the permission flow below. See openNotifA2HSGuide()
+    // near the A2HS section. Standalone sessions are completely unaffected — same
+    // real flow as always, via _doEnableNotifications().
     async function enableNotifications() {
+        const isStandalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+        if (!isStandalone) { openNotifA2HSGuide(); return; }
+        await _doEnableNotifications();
+    }
+
+    async function _doEnableNotifications() {
         if (typeof Notification === 'undefined' || !('serviceWorker' in navigator)) {
-            _bellToast('To receive alerts, install this app to your home screen first (iOS: Safari → Share → Add to Home Screen).');
+            _bellToast('Your browser doesn\'t support notifications.');
             return;
         }
         if (Notification.permission === 'denied') {
@@ -6790,6 +6785,127 @@
   </div>
 </div>
 
+<!-- checkpoint notif_install_guide (2026-12-20) — illustrated install guide shown ONLY
+     from the Enable Notifications flow (enableNotifications() -> openNotifA2HSGuide()).
+     Entirely separate markup/ids/functions from #a2hs-guide/#a2hs-fab/triggerA2HS()
+     above — that general "Install App" flow is untouched and still works on its own. -->
+<style>
+@keyframes na2hsPulse{0%{transform:scale(0.9);opacity:1;}70%{transform:scale(1.35);opacity:0;}100%{opacity:0;}}
+.na2hs-hl{position:relative;display:inline-flex;align-items:center;justify-content:center;}
+.na2hs-hl::after{content:'';position:absolute;inset:-7px;border-radius:10px;border:2px solid #FF6F00;animation:na2hsPulse 1.6s ease-out infinite;}
+</style>
+<div id="notif-a2hs-guide" style="display:none;position:fixed;inset:0;z-index:11002;background:rgba(0,0,0,0.65);backdrop-filter:blur(4px);align-items:flex-end;justify-content:center;">
+  <div style="background:#fff;border-radius:20px 20px 0 0;padding:24px 20px 36px;width:100%;max-width:480px;max-height:88vh;overflow-y:auto;box-shadow:0 -8px 32px rgba(0,0,0,0.2);">
+    <div style="width:36px;height:4px;background:#e5e7eb;border-radius:2px;margin:0 auto 20px;"></div>
+
+    <!-- iOS -->
+    <div id="na2hs-ios" style="display:none;">
+      <div style="text-align:center;margin-bottom:6px;font-size:1.05rem;font-weight:700;color:#1a2030;">📲 Install on iPhone</div>
+      <div style="text-align:center;font-size:0.78rem;color:#6b7280;margin-bottom:18px;">Notifications only work once the app is on your home screen — here's how, it takes a few seconds.</div>
+      <div style="display:flex;flex-direction:column;gap:14px;margin-bottom:16px;">
+        <div>
+          <div style="font-size:0.82rem;color:#1a2030;line-height:1.5;margin-bottom:8px;">1. Tap the <strong>Share icon</strong> in Safari's toolbar</div>
+          <div style="border:1px solid #ede8f5;border-radius:12px;overflow:hidden;background:#f6f3ee;">
+            <div style="display:flex;align-items:center;gap:7px;padding:7px 10px;background:#fbf9f5;border-bottom:1px solid #ede8f5;font-size:0.62rem;color:#9ca3af;font-weight:600;"><span style="opacity:.6">🔒</span><div style="flex:1;background:#f6f3ee;border-radius:7px;padding:3px 8px;">app.trade2spend.com</div></div>
+            <div style="display:flex;justify-content:space-around;align-items:center;padding:10px 18px;">
+              <div style="width:28px;height:28px;color:#9ca3af;display:flex;align-items:center;justify-content:center;">◀</div>
+              <div style="width:28px;height:28px;color:#9ca3af;display:flex;align-items:center;justify-content:center;">▶</div>
+              <div class="na2hs-hl" style="width:28px;height:28px;color:#FF6F00;display:flex;align-items:center;justify-content:center;">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v13"/><path d="M8 6l4-4 4 4"/><rect x="4" y="12" width="16" height="9" rx="2"/></svg>
+              </div>
+              <div style="width:28px;height:28px;color:#9ca3af;display:flex;align-items:center;justify-content:center;">📑</div>
+            </div>
+          </div>
+        </div>
+        <div>
+          <div style="font-size:0.82rem;color:#1a2030;line-height:1.5;margin-bottom:8px;">2. Scroll the share sheet and tap <strong>Add to Home Screen</strong></div>
+          <div style="border:1px solid #ede8f5;border-radius:12px;background:#f6f3ee;padding:10px;">
+            <div style="display:flex;align-items:center;gap:8px;font-size:0.72rem;font-weight:700;padding:6px 6px;color:#9ca3af;">↗ Copy</div>
+            <div class="na2hs-hl" style="display:flex;align-items:center;gap:8px;font-size:0.72rem;font-weight:700;padding:6px 6px;border-radius:8px;background:#f3f0f8;color:#4a2a78;">➕ Add to Home Screen</div>
+            <div style="display:flex;align-items:center;gap:8px;font-size:0.72rem;font-weight:700;padding:6px 6px;color:#9ca3af;">🖨 Print</div>
+          </div>
+        </div>
+        <div>
+          <div style="font-size:0.82rem;color:#1a2030;line-height:1.5;margin-bottom:8px;">3. Tap <strong>Add</strong> (top-right) — the icon appears on your home screen</div>
+          <div style="border:1px solid #ede8f5;border-radius:12px;background:#f6f3ee;padding:14px;display:flex;justify-content:center;">
+            <div style="width:84%;background:#fbf9f5;border:1px solid #ede8f5;border-radius:12px;padding:10px;text-align:center;">
+              <div style="width:32px;height:32px;border-radius:9px;background:#4a2a78;color:#fff;font-weight:800;font-size:0.68rem;display:flex;align-items:center;justify-content:center;margin:0 auto 6px;">T2S</div>
+              <div style="font-size:0.68rem;font-weight:700;margin-bottom:8px;">Trade2Spend</div>
+              <div style="display:flex;gap:6px;">
+                <div style="flex:1;padding:5px 0;border-radius:7px;font-size:0.64rem;font-weight:700;background:#f3f0f8;color:#9ca3af;">Cancel</div>
+                <div class="na2hs-hl" style="flex:1;padding:5px 0;border-radius:7px;font-size:0.64rem;font-weight:700;background:#FF6F00;color:#fff;">Add</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div style="display:flex;gap:10px;align-items:flex-start;background:#f3f0f8;border:1.5px dashed #4a2a78;border-radius:12px;padding:12px;">
+        <div style="font-size:1.1rem;line-height:1;">🔔</div>
+        <div style="font-size:0.8rem;line-height:1.5;color:#1a2030;">Installing adds the icon — it doesn't turn alerts on by itself. <strong style="color:#4a2a78;">Now open Trade2Spend from your home screen</strong> and tap the bell again to finish.</div>
+      </div>
+    </div>
+
+    <!-- Android -->
+    <div id="na2hs-android" style="display:none;">
+      <div style="text-align:center;margin-bottom:6px;font-size:1.05rem;font-weight:700;color:#1a2030;">📲 Install on Android</div>
+      <div style="text-align:center;font-size:0.78rem;color:#6b7280;margin-bottom:18px;">Notifications need the app added to your home screen first — tap below, it only takes one step on most phones.</div>
+
+      <div id="na2hs-android-primary" style="display:none;">
+        <div style="background:#f3f0f8;border:1px solid #ede8f5;border-radius:14px;padding:14px;margin-bottom:12px;">
+          <div id="na2hs-primary-lead" style="font-size:0.8rem;line-height:1.5;margin-bottom:12px;color:#1a2030;">Your phone supports one-tap install — no menu hunting needed.</div>
+          <button id="na2hs-primary-btn" onclick="na2hsAndroidInstall()" style="width:100%;padding:13px;background:#4a2a78;color:#fff;border:none;border-radius:12px;font-family:inherit;font-size:0.88rem;font-weight:700;cursor:pointer;">➕ Add to Home Screen</button>
+          <div id="na2hs-oneTap-success" style="display:none;text-align:center;padding-top:4px;">
+            <div style="width:40px;height:40px;border-radius:50%;background:#059669;color:#fff;display:flex;align-items:center;justify-content:center;font-size:1.2rem;margin:0 auto 8px;">✓</div>
+            <div style="font-weight:800;font-size:0.9rem;margin-bottom:6px;">Added to Home Screen</div>
+            <div style="font-size:0.78rem;color:#6b7280;line-height:1.5;margin-bottom:10px;">No need to reopen the app — tap below to finish right here.</div>
+            <button onclick="na2hsFinishEnable()" style="width:100%;padding:13px;background:#4a2a78;color:#fff;border:none;border-radius:12px;font-family:inherit;font-size:0.88rem;font-weight:700;cursor:pointer;">🔔 Enable Notifications</button>
+          </div>
+        </div>
+        <button id="na2hs-manual-toggle" onclick="na2hsToggleManual()" style="text-align:center;font-size:0.78rem;font-weight:700;color:#4a2a78;background:none;border:none;cursor:pointer;padding:4px 0;width:100%;text-decoration:underline;font-family:inherit;margin-bottom:4px;">Don't see an install option? Do it manually →</button>
+      </div>
+
+      <div id="na2hs-android-manual" style="display:none;">
+        <div style="display:flex;flex-direction:column;gap:14px;margin-bottom:16px;">
+          <div>
+            <div style="font-size:0.82rem;color:#1a2030;line-height:1.5;margin-bottom:8px;">1. Tap the <strong>3-dot menu</strong> at the top-right of Chrome</div>
+            <div style="border:1px solid #ede8f5;border-radius:12px;overflow:hidden;background:#f6f3ee;">
+              <div style="display:flex;align-items:center;gap:7px;padding:7px 10px;background:#fbf9f5;font-size:0.62rem;color:#9ca3af;font-weight:600;"><div style="flex:1;background:#f6f3ee;border-radius:7px;padding:3px 8px;">app.trade2spend.com</div><div class="na2hs-hl" style="color:#FF6F00;font-weight:800;letter-spacing:1px;">⋮</div></div>
+              <div style="padding:8px;"></div>
+            </div>
+          </div>
+          <div>
+            <div style="font-size:0.82rem;color:#1a2030;line-height:1.5;margin-bottom:8px;">2. Tap <strong>"Add to Home screen"</strong> or <strong>"Install app"</strong></div>
+            <div style="border:1px solid #ede8f5;border-radius:12px;background:#f6f3ee;padding:10px;">
+              <div style="display:flex;align-items:center;gap:8px;font-size:0.72rem;font-weight:700;padding:6px 6px;color:#9ca3af;">⭐ Bookmark</div>
+              <div class="na2hs-hl" style="display:flex;align-items:center;gap:8px;font-size:0.72rem;font-weight:700;padding:6px 6px;border-radius:8px;background:#f3f0f8;color:#4a2a78;">➕ Add to Home screen</div>
+              <div style="display:flex;align-items:center;gap:8px;font-size:0.72rem;font-weight:700;padding:6px 6px;color:#9ca3af;">⤵ Downloads</div>
+            </div>
+          </div>
+          <div>
+            <div style="font-size:0.82rem;color:#1a2030;line-height:1.5;margin-bottom:8px;">3. Tap <strong>Install</strong> — the icon appears on your home screen</div>
+            <div style="border:1px solid #ede8f5;border-radius:12px;background:#f6f3ee;padding:14px;display:flex;justify-content:center;">
+              <div style="width:84%;background:#fbf9f5;border:1px solid #ede8f5;border-radius:12px;padding:10px;text-align:center;">
+                <div style="width:32px;height:32px;border-radius:9px;background:#4a2a78;color:#fff;font-weight:800;font-size:0.68rem;display:flex;align-items:center;justify-content:center;margin:0 auto 6px;">T2S</div>
+                <div style="font-size:0.68rem;font-weight:700;margin-bottom:8px;">Install Trade2Spend?</div>
+                <div style="display:flex;gap:6px;">
+                  <div style="flex:1;padding:5px 0;border-radius:7px;font-size:0.64rem;font-weight:700;background:#f3f0f8;color:#9ca3af;">Cancel</div>
+                  <div class="na2hs-hl" style="flex:1;padding:5px 0;border-radius:7px;font-size:0.64rem;font-weight:700;background:#FF6F00;color:#fff;">Install</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div style="text-align:center;padding-top:2px;">
+          <div style="font-size:0.78rem;color:#6b7280;line-height:1.5;margin-bottom:10px;">Installed? No need to reopen the app — tap below to finish right here.</div>
+          <button onclick="na2hsFinishEnable()" style="width:100%;padding:13px;background:#4a2a78;color:#fff;border:none;border-radius:12px;font-family:inherit;font-size:0.88rem;font-weight:700;cursor:pointer;">✅ I've added it — Enable Notifications</button>
+        </div>
+      </div>
+    </div>
+
+    <button onclick="document.getElementById('notif-a2hs-guide').style.display='none'" style="width:100%;padding:13px;background:none;color:#9ca3af;border:none;font-size:0.84rem;font-weight:600;cursor:pointer;font-family:inherit;margin-top:14px;">Not now</button>
+  </div>
+</div>
+
 <script>
 // ── SEBI DISCLAIMER ───────────────────────────────────────────────────────────
 function checkDisclaimer() {
@@ -6805,6 +6921,47 @@ function dismissDisclaimer() {
 let _a2hsPrompt = null;
 window.addEventListener('beforeinstallprompt', function(e) { e.preventDefault(); _a2hsPrompt = e; });
 function _isIOS() { return /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream; }
+
+// checkpoint notif_install_guide (2026-12-20) — entirely separate from the A2HS FAB
+// block above (#a2hs-fab/#a2hs-guide/triggerA2HS()); only reads the shared _isIOS()
+// and _a2hsPrompt, never calls into or modifies that flow's own functions.
+function openNotifA2HSGuide() {
+  document.getElementById('notif-a2hs-guide').style.display = 'flex';
+  const isIOS = _isIOS();
+  document.getElementById('na2hs-ios').style.display = isIOS ? 'block' : 'none';
+  document.getElementById('na2hs-android').style.display = isIOS ? 'none' : 'block';
+  if (!isIOS) {
+    const hasPrompt = !!_a2hsPrompt;
+    document.getElementById('na2hs-android-primary').style.display = hasPrompt ? 'block' : 'none';
+    document.getElementById('na2hs-android-manual').style.display = hasPrompt ? 'none' : 'block';
+    document.getElementById('na2hs-oneTap-success').style.display = 'none';
+    const btn = document.getElementById('na2hs-primary-btn');
+    if (btn) btn.style.display = 'block';
+  }
+}
+async function na2hsAndroidInstall() {
+  if (!_a2hsPrompt) return;
+  const promptEvt = _a2hsPrompt;
+  _a2hsPrompt = null;
+  document.getElementById('na2hs-primary-btn').style.display = 'none';
+  const fab = document.getElementById('a2hs-fab');
+  promptEvt.prompt();
+  const { outcome } = await promptEvt.userChoice;
+  if (outcome === 'accepted') {
+    document.getElementById('na2hs-oneTap-success').style.display = 'block';
+    if (fab) fab.style.display = 'none';
+  } else {
+    document.getElementById('na2hs-primary-btn').style.display = 'block';
+  }
+}
+function na2hsToggleManual() {
+  const m = document.getElementById('na2hs-android-manual');
+  m.style.display = (m.style.display === 'none') ? 'block' : 'none';
+}
+async function na2hsFinishEnable() {
+  await _doEnableNotifications();
+  document.getElementById('notif-a2hs-guide').style.display = 'none';
+}
 function initA2HS() {
   const fab = document.getElementById('a2hs-fab');
   if (!fab) return;
