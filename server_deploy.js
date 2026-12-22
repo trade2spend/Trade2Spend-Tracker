@@ -795,6 +795,26 @@ const FETCH_TIMEOUT      = 7000;
 const SESSION_MAX_AGE_MS = 8 * 60 * 60 * 1000;
 const VALID_INSTRUMENTS  = ['NIFTY','BANKNIFTY','SENSEX','FINNIFTY','BANKEX'];
 
+// Official exchange close moved 3:30 PM → 3:40 PM (checkpoint market_close_timing_update,
+// 2026-12-22). Scoped ONLY to market-data fetch/publish timing — runMarketScraper()'s
+// isMarketOpen gate, the /market endpoint's duplicate of it, and the dedicated
+// isMarketDataFetchHours() gate (defined near isMarketHours(), ~line 8827) that now governs
+// ONLY runMarketScraper()'s own outer lifecycle. isMarketHours() itself was left at its
+// ORIGINAL 3:30/3:45 PM definition, unchanged — it's shared by SL-hit detection
+// (checkSupabaseSLs), buy-trigger detection (checkSupabaseTriggers), the 30s SL/trigger poll
+// loop, and other option-price/ops logic that must not move. Every trade-exit / SL /
+// trigger-expiry boundary elsewhere in this file (sbContractStillActive, the "not holding
+// overnight" check, checkResolveAlert, the holiday-flag clear) also keeps its own separate
+// 3:30/3:35/3:20 PM literal, deliberately untouched — explicit scope decision per Tushar, not
+// an oversight. Publish-gate and scraper-stop are derived as fixed offsets from one constant so
+// they cannot independently drift apart again — that exact drift (isMarketOpen cut off at
+// 3:30 PM while the scraper's own outer gate kept ticking/fetching until 3:45 PM, silently
+// discarding every fetch in between) was the root cause of the Dec 22 2026 stale Sensex/
+// BankNifty closing-price incident.
+const MARKET_CLOSE_MINS         = 15 * 60 + 40; // 3:40 PM IST — official exchange close
+const MARKET_FETCH_PUBLISH_MINS = MARKET_CLOSE_MINS + 10; // 3:50 PM — last live price publish cutoff
+const MARKET_SCRAPER_STOP_MINS  = MARKET_CLOSE_MINS + 15; // 3:55 PM — scraper keeps ticking/fetching until this, then runs its once-daily closing commit
+
 // ── SUPABASE HELPER ───────────────────────────────────────────────────────────
 async function sbFetch(path, opts = {}) {
   const { headers: extraHdrs, ...rest } = opts;
@@ -2533,7 +2553,7 @@ async function loginKotak(totp) {
       `Mode: 🔴 Live (auto-switched)\n` +
       `Base URL: <code>${session.baseUrl}</code>\n\n` +
       `Ready. Send trades from PWA or use /status.\n` +
-      `<i>Market scraper runs automatically 9:15–3:45 IST (no TOTP needed)</i>`
+      `<i>Market scraper runs automatically 9:15–3:55 IST (no TOTP needed)</i>`
     ).catch(()=>{});
     await saveState();
     // Only reset tracked highs/lows on a NEW trading day — same-day re-logins preserve accumulated peaks
@@ -4114,7 +4134,7 @@ function parseNSEIndex(nseData, inst) {
 async function runMarketScraper(force = false) {
   const now  = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
   const mins = now.getHours() * 60 + now.getMinutes();
-  if (!force && !isMarketHours()) {
+  if (!force && !isMarketDataFetchHours()) {
     stopMarketScraper();
     // Save intraday highs to Supabase so member PWA can show "Max possible" on closed cards
     saveOptionHighsToSupabase().catch(e => console.error('[high]', e.message));
@@ -4153,7 +4173,7 @@ async function runMarketScraper(force = false) {
       }
       await pushMarketToGitHub(existing, true); // force=true — once-daily closing commit must not be silently rate-limited away
     } catch {}
-    await tgAlert('🔴 <b>Market scraper auto-stopped</b> (3:45 PM IST). market.json marked closed.').catch(()=>{});
+    await tgAlert('🔴 <b>Market scraper auto-stopped</b> (3:55 PM IST). market.json marked closed.').catch(()=>{});
     return;
   }
   // Warn 30 min before Kotak session expires so TOTP can be re-done without a CMP gap
@@ -4210,7 +4230,7 @@ async function runMarketScraper(force = false) {
     const existing = _latestMarketData || { gainers: [], losers: [], breadth: { nifty50: { advancing: 0, declining: 0, unchanged: 0 } } };
     const day = now.getDay(); // 0=Sun, 6=Sat
     const isWeekday = day >= 1 && day <= 5;
-    const isMarketOpen = isWeekday && mins >= 9 * 60 + 15 && mins < 15 * 60 + 30;
+    const isMarketOpen = isWeekday && mins >= 9 * 60 + 15 && mins < MARKET_FETCH_PUBLISH_MINS;
     // Only advance _lastRealPriceTs when ≥1 live price was received — so lastUpdated in the
     // served JSON reflects actual data freshness, not just scraper cycle time. This makes the
     // PWA's 5-min ⚠ staleness warning accurate when all three sources are failing.
@@ -4269,7 +4289,7 @@ async function runMarketScraper(force = false) {
     // session to compare against — exactly what caused today's Wipro/mixed-data confusion).
     // Tushar's decision: the live display keeps showing the last real session's data until the
     // market genuinely opens again. A normal scheduled call can only reach this point when
-    // isMarketHours() is already true (checked at the top of this function), so isMarketOpen
+    // isMarketDataFetchHours() is already true (checked at the top of this function), so isMarketOpen
     // being false here only happens via an explicit forced call — safe to key off it alone.
     if (!isMarketOpen) {
       console.log('[market-force] outside market hours — fetched for verification only, NOT published to /market (last real session data is unchanged)');
@@ -5184,7 +5204,7 @@ async function handleMessage(text) {
     const inMarket = minsIST >= 9 * 60 + 15 && minsIST < 15 * 60 + 45;
     if (inMarket) {
       if (startMarketScraper()) {
-        await tgSend('📊 <b>Market scraper started</b>\nFetching NIFTY / SENSEX / BANKNIFTY every 15s\nPushing to market.json on GitHub\nAuto-stops at 3:45 PM IST');
+        await tgSend('📊 <b>Market scraper started</b>\nFetching NIFTY / SENSEX / BANKNIFTY every 15s\nPushing to market.json on GitHub\nAuto-stops at 3:55 PM IST');
       } else {
         await tgSend('⚠️ Market scraper already running. Use /market_off to stop.');
       }
@@ -5449,7 +5469,7 @@ const server = http.createServer(async (req, res) => {
     // Re-compute marketOpen fresh at request time so cached data doesn't serve stale status
     const nowIst = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
     const dayNow = nowIst.getDay(), minsNow = nowIst.getHours() * 60 + nowIst.getMinutes();
-    const timeOpen = dayNow >= 1 && dayNow <= 5 && minsNow >= 9 * 60 + 15 && minsNow < 15 * 60 + 30;
+    const timeOpen = dayNow >= 1 && dayNow <= 5 && minsNow >= 9 * 60 + 15 && minsNow < MARKET_FETCH_PUBLISH_MINS;
     // Merge Kotak lot sizes with hardcoded fallback — Kotak values take priority
     const lotSizes = Object.keys(_kotakLotSizes).length > 0
       ? { ...LOT_SIZES, ..._kotakLotSizes }
@@ -8801,6 +8821,21 @@ function isMarketHours() {
   return day >= 1 && day <= 5 && (h > 9 || (h === 9 && m >= 15)) && (h < 15 || (h === 15 && m <= 45));
 }
 
+// checkpoint market_close_timing_update (2026-12-22) — dedicated gate for the market-data
+// scraper's OWN outer lifecycle only: runMarketScraper()'s "keep fetching index/equity prices"
+// check, line ~4132. Deliberately kept separate from isMarketHours() above — that function is
+// shared by SL-hit detection (checkSupabaseSLs), buy-trigger detection (checkSupabaseTriggers),
+// the 30s SL/trigger poll loop, and other option-price/ops logic that must stay on the
+// ORIGINAL 3:30/3:45 PM boundary per Tushar's explicit scope decision ("Our exit logic remains
+// unchanged"). Using MARKET_SCRAPER_STOP_MINS here, not isMarketHours(), is what keeps this
+// change isolated to market-data fetch/publish timing only.
+function isMarketDataFetchHours() {
+  const now = new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata' }));
+  const mins = now.getHours() * 60 + now.getMinutes();
+  const day = now.getDay();
+  return day >= 1 && day <= 5 && mins >= 9 * 60 + 15 && mins <= MARKET_SCRAPER_STOP_MINS;
+}
+
 process.on('uncaughtException', (err) => {
   console.error('Uncaught exception:', err.message, err.stack);
   tgAlert(`🆘 <b>Uncaught exception:</b> ${err.message}`).catch(() => {});
@@ -9268,7 +9303,7 @@ setInterval(() => {
       startMarketScraper();
       if (_isFirstStartToday) {
         // Normal daily 9:15 auto-start — calm confirmation, not an alarm
-        tgAlert('📊 <b>Market scraper started</b> (9:15 IST)\nFetching NIFTY / SENSEX / BANKNIFTY every 15s\nAuto-stops at 3:45 PM IST').catch(()=>{});
+        tgAlert('📊 <b>Market scraper started</b> (9:15 IST)\nFetching NIFTY / SENSEX / BANKNIFTY every 15s\nAuto-stops at 3:55 PM IST').catch(()=>{});
       } else if (!_scraperStopAlerted) {
         // Was already running today and died mid-session — this is a real problem
         _scraperStopAlerted = true;
