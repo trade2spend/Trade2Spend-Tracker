@@ -1,6 +1,6 @@
 {
-  "marketOpen": true,
-  "lastUpdated": "2026-12-23T10:18:18.980Z",
+  "marketOpen": false,
+  "lastUpdated": "2026-12-23T10:26:02.308Z",
   "dataSource": "broker",
   "indices": {
     "NIFTY": {
@@ -284,5 +284,13 @@
       "price": 587.3,
       "change": -0.03
     }
-  ]
+  ],
+  "optionHighs": {
+    "NIFTY-25350-PE": 152.45,
+    "RELIANCE-1230-CE": 11.85
+  },
+  "optionLows": {
+    "NIFTY-25350-PE": 115.15,
+    "RELIANCE-1230-CE": 8.65
+  }
 }
