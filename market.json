@@ -1,22 +1,22 @@
 {
   "marketOpen": true,
-  "lastUpdated": "2026-12-23T10:19:49.019Z",
+  "lastUpdated": "2026-12-24T03:45:05.211Z",
   "dataSource": "broker",
   "indices": {
     "NIFTY": {
-      "price": 25526,
-      "change": 60.8,
-      "changePct": 0.24
+      "price": 25433,
+      "change": -93,
+      "changePct": -0.36
     },
     "SENSEX": {
-      "price": 82965.33,
-      "change": 133.77,
-      "changePct": 0.16
+      "price": 82731.82,
+      "change": -233.51,
+      "changePct": -0.28
     },
     "BANKNIFTY": {
-      "price": 62990.5,
-      "change": 251.5,
-      "changePct": 0.4
+      "price": 62669.15,
+      "change": -321.35,
+      "changePct": -0.51
     }
   },
   "indexSources": {
@@ -283,119 +283,5 @@
       "change": 0
     }
   ],
-  "losers": [
-    {
-      "symbol": "TECHM",
-      "price": 924.1,
-      "change": -2.8
-    },
-    {
-      "symbol": "MAXHEALTH",
-      "price": 1109,
-      "change": -1.86
-    },
-    {
-      "symbol": "COALINDIA",
-      "price": 382.4,
-      "change": -1.53
-    },
-    {
-      "symbol": "APOLLOHOSP",
-      "price": 9484.5,
-      "change": -1.32
-    },
-    {
-      "symbol": "TCS",
-      "price": 2500,
-      "change": -1.3
-    },
-    {
-      "symbol": "MARUTI",
-      "price": 13450,
-      "change": -1.28
-    },
-    {
-      "symbol": "HCLTECH",
-      "price": 1425,
-      "change": -1.25
-    },
-    {
-      "symbol": "NESTLEIND",
-      "price": 1294.1,
-      "change": -1.21
-    },
-    {
-      "symbol": "INDIGO",
-      "price": 5412.5,
-      "change": -1.11
-    },
-    {
-      "symbol": "INFY",
-      "price": 1106,
-      "change": -1.08
-    },
-    {
-      "symbol": "KOTAKBANK",
-      "price": 510.6,
-      "change": -0.71
-    },
-    {
-      "symbol": "TRENT",
-      "price": 3203.5,
-      "change": -0.67
-    },
-    {
-      "symbol": "JSWSTEEL",
-      "price": 1307.2,
-      "change": -0.61
-    },
-    {
-      "symbol": "BEL",
-      "price": 423.95,
-      "change": -0.48
-    },
-    {
-      "symbol": "HINDALCO",
-      "price": 917.75,
-      "change": -0.41
-    },
-    {
-      "symbol": "ADANIENT",
-      "price": 2260,
-      "change": -0.37
-    },
-    {
-      "symbol": "SBILIFE",
-      "price": 1743.9,
-      "change": -0.23
-    },
-    {
-      "symbol": "TATASTEEL",
-      "price": 159.32,
-      "change": -0.18
-    },
-    {
-      "symbol": "POWERGRID",
-      "price": 268.2,
-      "change": -0.09
-    },
-    {
-      "symbol": "BAJAJ-AUTO",
-      "price": 10350,
-      "change": -0.09
-    },
-    {
-      "symbol": "HDFCLIFE",
-      "price": 587.3,
-      "change": -0.03
-    }
-  ],
-  "optionHighs": {
-    "NIFTY-25350-PE": 152.45,
-    "RELIANCE-1230-CE": 11.85
-  },
-  "optionLows": {
-    "NIFTY-25350-PE": 115.15,
-    "RELIANCE-1230-CE": 8.65
-  }
+  "losers": []
 }
