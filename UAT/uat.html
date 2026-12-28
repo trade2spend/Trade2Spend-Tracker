@@ -1,3 +1,136 @@
+<!-- T2S-UAT-20261228-009 | uat.html: tv09_configurable_cutoff_correction — Codex implementation
+review (Round 1) of T2S-UAT-20261228-008 below found the "live-configurable via feature_flags"
+mechanism it added was non-functional: the active /uat-member-sb allowlist
+(_UAT_MEMBER_NOAUTH_RULES.feature_flags.GET, Trading_Bot/server.js) accepts only the single,
+pre-existing key free_access_requests_enabled — a different key is rejected with 403, silently
+caught, always falling back to the default. Removed the _loadOptionsCutoff IIFE and its
+feature_flags fetch entirely rather than leave dead, misleading code in place. _optionsCutoffMins
+is now simply a corrected constant (3:25 PM, 925) — a genuine, standalone fix for the real,
+pre-existing 3:30 PM hardcoded discrepancy T2S-UAT-20261228-008 found, kept. True live
+configurability (and BRD's separate "shared by client and server" requirement, which also needs
+a server-side consumer that doesn't exist yet) needs editing Trading_Bot/server.js's allowlist -
+flagged as the same kind of decision as TV-06 and the deferred actual-scheduled-closure item,
+not resolved here. Rollback: restore the _loadOptionsCutoff IIFE exactly as T2S-UAT-20261228-008
+originally added it (non-functional under the current server-side rules). -->
+<!-- T2S-UAT-20261228-008 | uat.html: tv09_configurable_cutoff + tv09_hold_buttons — completes
+the remaining two (of four) TV-09 carry-forward items beyond the already-closed BLOCKER and
+OVERNIGHT-indicator fix (T2S-UAT-20261228-005, below). (1) Configurable cutoff (BRD v1.3.1
+§24.9): new global _optionsCutoffMins, default corrected from the stale hardcoded 3:30 PM (930)
+to the approved 3:25 PM (925); optionally overridden from the feature_flags table (key
+options_auto_closure_cutoff_minutes) — already an allowlisted UAT GET/PATCH table, same pattern
+already used for free_access_requests_enabled/device_fishing_window_hours — no new server
+route, no new Admin config screen. Clamped to [9:15 AM, 3:25 PM] so a missing, bad, or
+later-than-approved value can never push closure later than the approved default — "Admin may
+set an earlier cutoff, not a later one." Both of isTradeFullyClosed()'s genuine auto-closure
+checks now read _optionsCutoffMins; three other, unrelated 15:30-based checks elsewhere in the
+file (isMarketOpenNow's market-hours window, the unrelated 3:20 PM admin-resolve-alert, and
+getTradeState's entry-trigger-eligibility window) were deliberately left untouched — confirmed
+by direct reading to serve different purposes, not approved-cutoff-related. (2) Structured
+Hold/Cancel Hold controls: new submitHoldAction(postId, hold) posts a plain, ordinary,
+member-visible follow-up ("Holding overnight."/"Not holding overnight.") using exactly the
+phrasing the already-closed TV-09 fix's isHolding/holdCancelled detection already recognizes —
+no new marker, no new parser branch, no new exclusion sites, reuses only already-tested logic.
+Section 3's admin block shows one toggling button (🌙 Hold Overnight / ✖ Cancel Hold) based on
+the trade's current isHoldingOvernight() state. Not yet done, by design, this increment: the
+actual scheduled closure action that fires even with no page open — that needs new server-side
+logic and was explicitly flagged as a separate decision, not bundled into this client-only
+increment. Rollback: remove _optionsCutoffMins + _loadOptionsCutoff; revert the two
+isTradeFullyClosed checks to the literal `15 * 60 + 30`; remove submitHoldAction; remove the two
+`${!isClosed ? (_isHeldOvernight3 ? ... : ...) : ''}` buttons and the _isHeldOvernight3 line. -->
+<!-- T2S-UAT-20261228-005 | uat.html + trade_unlock_shared.js: tv09_hold_cancel — fixes the
+confirmed BLOCKER in BRD v1.3.1 §24.9/§25 TV-09: "a partial-exit path can cancel the [Overnight]
+hold." Root cause: isTradeFullyClosed()'s hasHolding tracker was reset to false inside the
+exitPct branch on ANY partial exit, even one that explicitly re-affirmed holding in the same
+message — so a trade held overnight could still auto-close at the 3:30 PM cutoff the moment any
+partial exit was recorded. Fix: (1) trade_unlock_shared.js: parseFollowUpContent gets one new,
+purely additive field, holdCancelled (computed from the already-existing _negHoldRe negation
+pattern) — isHolding's own value is unchanged for every existing input (verified: the negation
+branch only ever produced isHolding=false before too, since its match implied the positive
+pattern's `!_negHoldRe.test()` guard was also false). (2) uat.html's isTradeFullyClosed(): the
+exitPct branch no longer touches hasHolding at all; a new `if (p.holdCancelled) hasHolding=false`
+line is the only way the hold now turns off before full exit. (3) New isHoldingOvernight(replies)
+helper exposes the identical computation for display use. (4) BRD §24.9's "Show OVERNIGHT on the
+member card" requirement: added a 🌙 OVERNIGHT badge to Section 3's active-trade header, driven
+by isHoldingOvernight() — the exact same state the auto-close fix itself acts on, so badge and
+behaviour can never disagree. Update (same day, after Codex Round 1 PASS WITH NOTES flagged
+Sections 1/2 as not yet covered): the OVERNIGHT badge was extended to Section 1 (_overnightBadge1,
+beside the BUY/SELL pill) and Section 2 (inline, same spot), both driven by the identical
+isHoldingOvernight() call — so all three sections now agree. The "structured Hold/Cancel Hold
+admin buttons" UI (today's cancel path remains natural-language, e.g. "not holding overnight")
+is still deferred to a follow-up increment per the Step 23 plan. No Production file touched; the
+trade_unlock_shared.js change is additive-only per that plan's safety rule for this
+shared-via-sync file. Rollback: remove holdCancelled from parseFollowUpContent's init object and
+revert the negation if/else-if back to the single
+`if (!_negHoldRe.test(text) && /hold.../.test(text)) r.isHolding = true;` line; in uat.html,
+remove the `if (p.holdCancelled) hasHolding=false;` line and restore `hasHolding=false` inside
+the `if (p.exitPct)` branch; remove isHoldingOvernight(); remove _overnightBadge1/_overnightBadge3
+and all three `${_overnightBadge1}`/inline-Section2/`${_overnightBadge3}` insertions. -->
+<!-- T2S-UAT-20261228-004 | uat.html: tv08_active_max_profit — extends the already-closed TV-08
+Max Profit (If Held) fix (T2S-UAT-20261228-003, closed-trade cards only) to Active/triggered
+trade cards (BRD v1.3.1 §7.1: "Display both rupee amount per lot and percentage for Active and
+Closed trades" — Active was the one deliberately-deferred gap noted in that change's own report).
+New `_mpBadgePlaceholder(postId, isSell, entry, instrument)` helper renders an empty, data-
+attributed placeholder div right after the existing live Session High/Low row in Sections 1, 2
+and 3's active-trade templates (3 insertion points). `updateTradeCMPs()`'s existing
+`[data-live-low]`/`[data-live-high]` tick-processing loops (unchanged in their own tracking
+logic) now each call a new `_renderMpBadge(postId, tracked)` helper after updating the session
+extreme, which fills the placeholder with "+N pts · ₹X (+Y%)" computed directly from the SAME
+`_sessionOptionHighs`/`_sessionOptionLows` values already driving the Session High/Low display —
+no new tracking mechanism, no change to entry/SL/trigger detection, no server-side change. A
+tracked value on the wrong side of entry renders nothing (badge stays empty), matching the
+closed-card fix's same safeguard. Rollback: remove `_mpBadgePlaceholder`/`_renderMpBadge`;
+remove the 3 `${_mpBadgePlaceholder(...)}` insertions in Sections 1/2/3; remove the two
+`_renderMpBadge(postId, ...)` calls from the `[data-live-low]`/`[data-live-high]` loops. -->
+<!-- T2S-UAT-20261228-003 | uat.html: tv08_max_profit_fix — implements the approved TV-08 Max
+Profit (If Held) rule (BRD v1.3.1 §24.8/§7.1) for the two closed-trade cards (Section 2.5 and
+Section 3 in buildTradeAlertCard). Two confirmed BLOCKER gaps fixed together, both already
+documented as carried-forward technical findings in the approved BRD: (1) the live `!_loss25`/
+`!_loss3` gate suppressed Max Profit tracking entirely for loss-making closures — the approved
+rule requires tracking the session extreme (highest CMP for BUY, lowest for SELL) for BOTH
+profit and loss closures, freezing at closure for a loss rather than suppressing it outright;
+(2) the existing label showed only "+N pts (High/Low ₹X)" with no ₹ amount per lot or
+percentage — the approved rule requires both. Fix: computed _maxPoss25/_maxPoss3 for loss
+closures using the already-tracked frozen session-extreme values (_sessionOptionHighs/
+_sessionOptionLows, the same live-tracking globals the old loss-only _lossShLabel3 display
+already read from — no new tracking mechanism introduced), with the existing text-scan
+(calculateMaxProfit/calculateMinPrice) as a fallback when no live-tracked value exists; profit
+closures are completely unchanged (same VM [HIGH:X]/[LOW:X] marker-first, text-scan-fallback
+logic as before). Added ₹-per-lot (pts×lotSize) and % (pts/entry×100) to the rendered label for
+both profit and loss cases. Removed the now-redundant _lossShLabel3 IIFE (Section 3) — its exact
+same tracked-value source is now folded into the one _maxPoss3 computation. No change to
+Section 1/2 (open-trade) displays, computePlBadgeAttrs, the Markets Quick Preview active badge,
+getWeightedExitPrice/getExitLegs, or any Production file. Scope note: per BRD §7.1 this also
+applies to "Active" trades, which is a separate, not-yet-built display (Sections 1/2 have no
+Max-Profit label today at all) — intentionally not added here; this change only fixes the
+existing closed-trade display's two confirmed defects, not a new feature. Rollback: restore the
+separate loss-only `!_loss25`/`!_loss3` gate with the bare "+N pts (High/Low ₹X)" label (no ₹/%)
+and, for Section 3, restore the separate _lossShLabel3 IIFE. -->
+<!-- T2S-UAT-20261228-001 | uat.html: tv07_pnl_fix — fixes TV-07 confirmed defect: Section 3
+(buildTradeAlertCard closed-trade card) and the Performance tab (fetchPerformance) each had an
+independent "adjusted-entry" P&L formula for closed trades with partial exits + no explicit
+full-exit reply (maxPnlPts3 = round((latestCmp - adjEntry) * dir); Performance's pnlPts used the
+identical formula). Both were mis-scaled by a factor of 100/remaining% — confirmed by direct
+derivation and a numeric counterexample (TV-07 findings report, 2026-12-28): entry 100, 50%@110,
+25%@120, remaining 25% auto-closed at latestCmp=100 produced +40pts/₹2,600 instead of the correct
++10pts/₹650 (4x overstated; factor = 100/25). This also meant the headline "Effective Exit" price
+shown on the Section 3 card (_effectiveExitPrice, already the correct weighted-exit figure in
+this case) and the P&L badge shown directly below it could disagree on the same card. Fix: (1)
+Section 3's _effectiveExitPrice latestCmp bypass removed — ordinary CMP is never a valid
+remainder valuation per the approved SL/CMP rule (only explicit closePrice or the resolved SL,
+retained or admin-revised, may value an un-exited remainder; parseFollowUpContent already never
+treats a plain CMP mention as an SL revision — confirmed in trade_unlock_shared.js, unchanged).
+_effectiveExitPrice is now always exitPrice (= getWeightedExitPrice's result, unchanged opts).
+(2) Section 3's maxPnlPts3: deleted the adjusted-entry branch entirely; always
+round((_effectiveExitPrice-entry)*dir). (3) Performance's pnlPts: same deletion, removed the
+now-unused latestCmpPerf extraction loop + _cumExitPerf; pnlPts now always uses maxPrice (already
+exitPricePerf-first). getWeightedExitPrice, getExitLegs, Section 2.5, open-trade P&L, and the
+Markets Quick Preview active badge are all unmodified — _exitLegs3's opts (closePrice/sl) were
+already identical in shape to exitPrice's, so no change was needed there for breakdown/headline
+consistency. Rollback: in Section 3, restore the _cumExitDisp/_slForExit3 declarations and the
+latestCmp ternary for _effectiveExitPrice; restore the _cumExit3/_banked/_adjEntry branch above
+maxPnlPts3. In fetchPerformance, restore the latestCmpPerf loop + _cumExitPerf + the
+adjusted-entry if-branch, with the maxPrice branch restored as its else-if. -->
+<!-- T2S-UAT-20261227-001 | uat.html: push_isolation_fix — sendReply()'s two /send-push calls removed (Step 23 environment-isolation review, Finding F-1/F-2: this file had no admin-login flow of its own and no writer for t2s_execute_secret, so it only ever read a value a real Production admin login on the same shared origin may have left in that key; /send-push's only recipient source is Production's own push_subscriptions table, so these calls could send a real push to real Production members from UAT testing activity and could never deliver a test push to a UAT device). The reply itself is unaffected — it is still saved via sbFetch('posts', ...) to the UAT Supabase project and still renders normally; only the push side-effect of posting a follow-up is removed. No key renamed, no helper added, no server-side change. Rollback: restore the two fetch('https://api.trade2spend.com/send-push', ...) blocks (with their x-t2s-secret: localStorage.getItem('t2s_execute_secret') header) inside sendReply(), one for fromTab==='trades' and one for fromTab==='updates', exactly as before this change. -->
 <!-- T2S-UAT-20261120-001 | uat.html: small_batch — (B2) 10 in-app "Contact @T2Sview" links + Join Premium (popup x2, trade-card "Why?") open Telegram with a ready message by reason plus the mobile typed in the form or this device's logged-in number, only when 10 digits (owner approved auto-fill 20 Nov); fixed strings + checked digits only (_tgHref); live ticker link unchanged. (B3) Free channel links ("Follow us" Telegram, "Free Telegram Channel", "Join Free Channel") now open t.me/trade2spend, same as prod. (B4) request blocked with block_reason removed (admin "Remove access") shows "Free access removed → Re-apply". (B5) bug fix: the in-app request form refused every blocked request ("Your account is blocked") even for inactivity removals it invites to re-apply; now inactivity/removed may apply, person/device/old blocks still refused. Rollback: restore uat.html.bak_20261120_pre_smallbatch. -->
 <!-- T2S-UAT-20261116-002 | uat.html: tglink — 4 plain-text "Contact @T2Sview" messages (suspended x2, device restricted, blocked) in the in-app login/apply form now show @T2Sview as a tappable link to https://t.me/T2Sview (same style as the existing lockout links). Fixed text only, no member data. Rollback: restore uat.html.bak_20261116_pre_tglink. -->
 <!-- T2S-UAT-20261116-001 | uat.html: sweep_logout — when this device is found logged out, the inactivity-removal check now runs before the 'device removed' fallback, so a member removed for inactivity sees the inactivity message + Apply again. Rollback: restore uat.html.bak_20261116_pre_sweeplogout. -->
@@ -407,6 +540,22 @@
         .why-popup-title { font-size:1rem;font-weight:700;color:#78350f;margin-bottom:12px;display:flex;align-items:center;gap:8px; }
         .why-popup-body { font-size:0.85rem;color:#555;line-height:1.65;margin-bottom:16px; }
         .why-popup-note { font-size:0.7rem;color:#aaa;font-style:italic;margin-bottom:0; }
+        /* ── EQUITY/CASH TRADE DETAIL (M2, Step 25 Slice 2) ── */
+        #eqDetailModal { position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.5);display:none;z-index:1001;justify-content:center;align-items:flex-start;backdrop-filter:blur(4px);overflow-y:auto;padding:16px 0;box-sizing:border-box; }
+        .eq-detail-box { background:#fff;width:92%;max-width:420px;border-radius:16px;padding:20px 18px;position:relative;box-shadow:0 10px 30px rgba(0,0,0,0.15);margin:0 auto; }
+        .eq-hero-grid { display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0; }
+        .eq-hero-cell { background:var(--card,#fbf9f5);border:1px solid var(--border);border-radius:10px;padding:8px 10px; }
+        .eq-hero-label { font-size:0.62rem;color:var(--text-muted);font-weight:700;text-transform:uppercase;letter-spacing:0.03em;margin-bottom:3px; }
+        .eq-hero-value { font-size:0.92rem;font-weight:700;color:var(--text-main); }
+        .eq-pl-row { border-radius:10px;padding:12px;text-align:center;margin-bottom:14px; }
+        .eq-target-chip { display:inline-flex;align-items:center;gap:4px;border-radius:20px;padding:5px 11px;font-size:0.78rem;font-weight:700;margin:0 6px 6px 0;background:#f3f0f8;color:var(--primary); }
+        .eq-target-chip.achieved { background:#dcfce7;color:#15803d; }
+        .eq-info-card { background:var(--primary-light);border-radius:10px;padding:10px 12px;margin-bottom:12px; }
+        .eq-info-row { display:flex;justify-content:space-between;font-size:0.78rem;padding:4px 0;border-bottom:1px solid rgba(124,58,237,0.1); }
+        .eq-info-row:last-child { border-bottom:none; }
+        .eq-info-label { color:var(--text-muted); }
+        .eq-info-value { font-weight:600;color:var(--text-main); }
+        .eq-exit-item { font-size:0.78rem;padding:5px 0;border-bottom:1px solid var(--border); }
         /* ── EXIT PROGRESS BAR ── */
         .exit-progress { margin:0 12px 8px;padding:5px 10px;background:#fff7ed;border:1px solid #fed7aa;border-radius:7px;font-size:0.73rem;font-weight:700;color:#c2410c; }
         .exit-progress.full { background:#dcfce7;border-color:#bbf7d0;color:#15803d; }
@@ -645,6 +794,15 @@
 
     <!-- TRADE ALERT TAB -->
     <div id="trades" class="content-section">
+        <!-- checkpoint step25_equitycash (2026-12-28): BRD v1.3.1 §24.13 — "Options and
+        Equity/Cash subtabs both sit under the Trade Alert tab." Toggle shown to every viewer
+        (both lists are member-facing); each sub-tab's own admin compose panel inside is
+        separately gated on isAdmin. -->
+        <div id="ta-instrument-subtabs" style="display:flex;gap:6px;margin:0 0 10px;">
+            <button id="ta-subtab-options-btn" class="t2s-subtab-btn on" onclick="selectTradeInstrumentSubtab('options')" style="flex:1;padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--primary);color:#fff;font-weight:700;font-size:0.8rem;cursor:pointer;font-family:inherit;">Options</button>
+            <button id="ta-subtab-equity-btn" class="t2s-subtab-btn" onclick="selectTradeInstrumentSubtab('equity')" style="flex:1;padding:8px;border-radius:8px;border:1px solid var(--border);background:#fff;color:var(--text-main);font-weight:700;font-size:0.8rem;cursor:pointer;font-family:inherit;">Equity/Cash</button>
+        </div>
+        <div id="options-subtab-content">
         <!-- Admin quick-post compose — shown only for admin on Trade Alert tab -->
         <div id="admin-trade-compose" style="display:none;background:var(--primary-light);border:1px solid #c4b5fd;border-radius:10px;padding:12px;margin:0 0 10px;overflow:hidden;box-sizing:border-box;width:100%;">
             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
@@ -694,6 +852,97 @@
         <div id="cmp-live-dot" style="display:none;margin:0 0 8px;padding:4px 10px;background:#f0fdf4;border:1px solid #bbf7d0;border-radius:20px;font-size:0.72rem;font-weight:700;color:#15803d;width:fit-content;letter-spacing:0.02em;">● Live CMP</div>
         <div id="trade-alert-container">
             <div style="text-align:center;padding:30px;color:#888;font-size:0.85rem;">Loading trade alerts...</div>
+        </div>
+        </div>
+        <!-- checkpoint step25_equitycash (2026-12-28): Equity/Cash Slice 1 — BRD v1.3.1 §6/§9/§10.
+        Structured [EQUITY_TRADE] posts (see UAT/trade_unlock_shared.js), own admin quick-post
+        panel, own Excel-style table per §10.1 ("no cards/charts"). Own admin compose, same
+        sbFetch('posts',...) pattern as the existing Options Quick Post above. -->
+        <div id="equity-subtab-content" style="display:none;">
+            <div id="admin-equity-compose" style="display:none;background:var(--primary-light);border:1px solid #c4b5fd;border-radius:10px;padding:12px;margin:0 0 10px;overflow:hidden;box-sizing:border-box;width:100%;">
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+                    <span style="font-size:0.82rem;font-weight:700;color:var(--primary);">Quick Post — Equity/Cash</span>
+                    <button onclick="toggleNewEquityAlertBox()" style="background:var(--primary);color:#fff;border:none;border-radius:8px;padding:5px 12px;font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;">＋ New Trade</button>
+                </div>
+                <div id="new-equity-alert-box" style="display:none;">
+                    <!-- Codex Round 1 finding: free-text stock entry doesn't meet BRD §6.1's
+                    "search by stock name or symbol and select" requirement, and risks posting an
+                    invalid/non-existent symbol. No server endpoint exposes the live tradable-
+                    stock universe to the client (checked: _scripMasterCM is server-only) — this
+                    select is a curated static list of common NSE large/mid-cap stocks, not the
+                    full live universe. Flagged in the implementation report as a known limit. -->
+                    <div style="display:grid;grid-template-columns:1fr auto;gap:6px;margin:6px 0 8px;">
+                        <select id="ea-stock" style="border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:0.82rem;font-family:inherit;color:var(--text-main);background:#fff;outline:none;width:100%;box-sizing:border-box;">
+                            <option value="">Select stock…</option>
+                            <option>RELIANCE</option><option>TCS</option><option>INFY</option><option>HDFCBANK</option>
+                            <option>ICICIBANK</option><option>SBIN</option><option>ITC</option><option>LT</option>
+                            <option>AXISBANK</option><option>KOTAKBANK</option><option>BHARTIARTL</option><option>HINDUNILVR</option>
+                            <option>BAJFINANCE</option><option>MARUTI</option><option>SUNPHARMA</option><option>TITAN</option>
+                            <option>ASIANPAINT</option><option>WIPRO</option><option>ULTRACEMCO</option><option>NESTLEIND</option>
+                            <option>ADANIENT</option><option>ADANIPORTS</option><option>TATAMOTORS</option><option>TATASTEEL</option>
+                            <option>JSWSTEEL</option><option>M&M</option><option>POWERGRID</option><option>NTPC</option>
+                            <option>ONGC</option><option>COALINDIA</option><option>HCLTECH</option><option>TECHM</option>
+                            <option>DRREDDY</option><option>CIPLA</option><option>DIVISLAB</option><option>BRITANNIA</option>
+                            <option>HEROMOTOCO</option><option>BAJAJ-AUTO</option><option>EICHERMOT</option><option>GRASIM</option>
+                            <option>UPL</option><option>INDUSINDBK</option><option>BAJAJFINSV</option><option>APOLLOHOSP</option>
+                            <option>HINDALCO</option><option>SBILIFE</option><option>HDFCLIFE</option><option>SHREECEM</option>
+                        </select>
+                        <div style="display:flex;gap:4px;flex-shrink:0;">
+                            <button id="ea-buy-btn" onclick="selectEaAction('BUY')" style="padding:8px 10px;border-radius:8px;border:1px solid #c4b5fd;background:#dcfce7;color:#15803d;font-weight:700;font-size:0.82rem;cursor:pointer;font-family:inherit;">BUY</button>
+                            <button id="ea-sell-btn" onclick="selectEaAction('SELL')" style="padding:8px 10px;border-radius:8px;border:1px solid #c4b5fd;background:#fff;color:#6b7280;font-weight:700;font-size:0.82rem;cursor:pointer;font-family:inherit;">SELL</button>
+                        </div>
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;">
+                        <div><div style="font-size:0.65rem;color:var(--text-muted);font-weight:700;text-transform:uppercase;margin-bottom:3px;">Entry Mode</div><select id="ea-entry-mode" onchange="document.getElementById('ea-candle-row').style.display=this.value==='Candle-based'?'grid':'none';" style="width:100%;border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:0.82rem;font-family:inherit;color:var(--text-main);background:#fff;outline:none;box-sizing:border-box;"><option value="Above">Above</option><option value="Below">Below</option><option value="Crosses Above">Crosses Above</option><option value="Crosses Below">Crosses Below</option><option value="Candle-based">Candle-based</option></select></div>
+                        <div><div style="font-size:0.65rem;color:var(--text-muted);font-weight:700;text-transform:uppercase;margin-bottom:3px;">Entry Price ₹</div><input type="number" id="ea-entry" step="0.05" placeholder="e.g. 1280" style="width:100%;border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:16px;font-family:inherit;outline:none;box-sizing:border-box;"></div>
+                    </div>
+                    <!-- checkpoint step25_equitycash_slice3 (2026-12-28): BRD §6.2 - "Candle-
+                    based entry uses completed candle close only... only qualifying candles
+                    completed after publication can trigger." BRD line 328/335: "5m, 15m, 30m,
+                    Daily and Weekly only; no arbitrary custom intervals." Like every other entry
+                    mode in this project, there is no live candle data feed (confirmed: BRD's own
+                    TV-04 note says "the reviewed Production code has no live candle time-series
+                    source") - a candle-based trigger is admin-confirmed via the same
+                    [EQ_TRIGGERED:<price>] marker price-based entries use; this field is stored
+                    for display/audit only, it does not change any trigger logic. -->
+                    <div id="ea-candle-row" style="display:none;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;">
+                        <div><div style="font-size:0.65rem;color:var(--text-muted);font-weight:700;text-transform:uppercase;margin-bottom:3px;">Candle Timeframe</div><select id="ea-candle-tf" style="width:100%;border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:0.82rem;font-family:inherit;color:var(--text-main);background:#fff;outline:none;box-sizing:border-box;"><option value="5m">5 min</option><option value="15m">15 min</option><option value="30m">30 min</option><option value="Daily">Daily</option><option value="Weekly">Weekly</option></select></div>
+                        <div></div>
+                    </div>
+                    <!-- Codex Round 1 finding: BRD §6.1 requires a permitted manual publication
+                    CMP when no valid market data is available (true here — no live stock LTP
+                    feed is exposed to the client in this slice). This field is also used to
+                    validate the entry condition isn't already satisfied at the moment of
+                    posting (see sendNewEquityAlert()'s direction-aware checks). -->
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;">
+                        <div><div style="font-size:0.65rem;color:var(--text-muted);font-weight:700;text-transform:uppercase;margin-bottom:3px;">Publication CMP ₹ <span style="color:#dc2626;">*</span></div><input type="number" inputmode="decimal" id="ea-pub-cmp" step="0.05" placeholder="CMP right now" style="width:100%;border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:16px;font-family:inherit;outline:none;box-sizing:border-box;"></div>
+                        <div></div>
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:8px;">
+                        <div><div style="font-size:0.65rem;color:var(--text-muted);font-weight:700;text-transform:uppercase;margin-bottom:3px;">SL ₹</div><input type="number" id="ea-sl" step="0.05" placeholder="e.g. 1250" style="width:100%;border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:16px;font-family:inherit;outline:none;box-sizing:border-box;"></div>
+                        <div><div style="font-size:0.65rem;color:var(--text-muted);font-weight:700;text-transform:uppercase;margin-bottom:3px;">T1 (50%)</div><input type="number" id="ea-t1" step="0.05" placeholder="opt." style="width:100%;border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:16px;font-family:inherit;outline:none;box-sizing:border-box;"></div>
+                        <div><div style="font-size:0.65rem;color:var(--text-muted);font-weight:700;text-transform:uppercase;margin-bottom:3px;">T2 (+25%)</div><input type="number" id="ea-t2" step="0.05" placeholder="opt." style="width:100%;border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:16px;font-family:inherit;outline:none;box-sizing:border-box;"></div>
+                        <!-- Source-hierarchy reconciliation (owner decision, 28 Dec 2026): T2 is no longer
+                        UI-disabled until T1 has a value — the approved design_prototype's A2 spec calls for
+                        "three genuinely independent, always-visible target-price fields," which governs
+                        screen presentation. The BRD v1.3.1 §6.1 "T2 requires T1" DEPENDENCY VALIDATION still
+                        governs and is unchanged — enforced at submission in sendNewEquityAlert() below, not
+                        via field disabling. See Trade2Spend_Step25_Design_Discrepancies_Record.md. -->
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;">
+                        <div><div style="font-size:0.65rem;color:var(--text-muted);font-weight:700;text-transform:uppercase;margin-bottom:3px;">Holding</div><select id="ea-holding" style="width:100%;border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:0.82rem;font-family:inherit;color:var(--text-main);background:#fff;outline:none;box-sizing:border-box;"><option value="Overnight">Overnight</option><option value="Intraday">Intraday</option></select></div>
+                        <div></div>
+                    </div>
+                    <textarea class="admin-compose-textarea" id="ea-reason" placeholder="Why this trade? (optional)" style="min-height:55px;margin-bottom:8px;font-size:16px;"></textarea>
+                    <div class="admin-compose-row">
+                        <button class="admin-compose-cancel" onclick="toggleNewEquityAlertBox()">Cancel</button>
+                        <button class="admin-compose-send" id="new-equity-alert-send-btn" onclick="sendNewEquityAlert()">Post Trade →</button>
+                    </div>
+                </div>
+            </div>
+            <div id="equity-alert-container">
+                <div style="text-align:center;padding:30px;color:#888;font-size:0.85rem;">Loading Equity/Cash trades...</div>
+            </div>
         </div>
     </div>
 
@@ -913,13 +1162,30 @@
 <script src="trade_unlock_shared.js"></script>
 <script>
     // --- UI LOGIC ---
-    const { parseFollowUpContent, extractTradeAlertFields, getFreeUnlockedFields, getMainContent } = window.T2SUnlock;
+    const { parseFollowUpContent, extractTradeAlertFields, getFreeUnlockedFields, getMainContent, isEquityTradePost, extractEquityTradeFields, parseEquityFollowUp } = window.T2SUnlock;
     let _updComposeAud = 'all'; // audience selection for admin Updates compose
     let _lastTickerKey = ''; // last rendered banner content — skip re-render if unchanged
     let _marketExpiry = {}; // expiry dates per instrument from Kotak scrip master via VM
     let _lastOptionLTPs  = null; // latest option LTPs — re-applied after trade card rebuilds
     let _lastOptionHighs = null;         // latest session highs — re-applied after trade card rebuilds
     let _lastOptionHighsPostIds = null;  // postId map from VM — gates session highs per trade post
+    // checkpoint tv09_configurable_cutoff (2026-12-28, corrected same day per Codex implementation
+    // review): approved TV-09 rule (BRD v1.3.1 §24.9) — "The Options cutoff is configurable...
+    // defaults to 3:25 PM IST, and may be configured from 9:15 AM through 3:25 PM inclusive.
+    // Admin may set an earlier cutoff, not a later one." Default corrected from the prior
+    // hardcoded 3:30 PM (930) to the approved 3:25 PM (925) — this part is a genuine, standalone,
+    // client-only fix. The original version of this change ALSO tried to make the cutoff live-
+    // configurable via the feature_flags table — Codex's review found that call would always
+    // fail: the live, active /uat-member-sb allowlist (_UAT_MEMBER_NOAUTH_RULES.feature_flags.GET,
+    // Trading_Bot/server.js) is hardcoded to the single existing key `free_access_requests_enabled`
+    // only, not a general table-level allow — a different key is rejected with 403, silently
+    // caught, always falling back to the default. That live mechanism has been removed rather
+    // than left in place non-functional. Making this genuinely configurable (and, per BRD,
+    // "shared by client and server" — which also requires a server-side consumer that doesn't
+    // exist yet) needs editing Trading_Bot/server.js's allowlist and is flagged as the same kind
+    // of decision as TV-06 and the still-deferred actual-scheduled-closure item, not bundled into
+    // this client-only fix. Rollback: revert _optionsCutoffMins to a literal `15 * 60 + 30`.
+    const _optionsCutoffMins = 15 * 60 + 25; // checkpoint tv09_configurable_cutoff_correction (2026-12-28): was `let` from the now-removed fetch that used to reassign it — nothing mutates it any more, so `const` now matches what it actually is
     let _sessionOptionLows = {}; // session low per post.id — for SELL trade cards (data-live-low)
     let _sessionOptionHighs = {}; // session high per post.id — for BUY trade cards (data-live-high)
     (function(){ try { const _d=new Date().toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata'}); const _p=JSON.parse(sessionStorage.getItem('t2s_uat_peaks')||'null'); if(_p&&_p.date===_d){_sessionOptionHighs=_p.highs||{};_sessionOptionLows=_p.lows||{};} } catch(_e){} })();
@@ -945,6 +1211,7 @@
         } catch(_e) {}
     })();
     const _triggeredPostIds = new Set(); // FSM: CMP-auto-triggered post IDs — one-way latch, never reverts on LTP dip
+    const _cmpCorrectionAppliedIds = new Set(); // checkpoint tv05_cmp_correction (2026-12-28): reply IDs whose [CMPCORRECT:...] marker has already been injected into _lastOptionLTPs this session — session-scoped only (not persisted); a missed application on refresh self-corrects on the next poll since the effect is captured by _triggeredPostIds/_sblAutoClosedPostIds within one render
     (function(){
         try {
             const _d = new Date().toLocaleDateString('en-IN', {timeZone:'Asia/Kolkata'});
@@ -2426,6 +2693,23 @@
                 _cmpPrevPrices[key] = ltp;
             }
         });
+        // checkpoint tv08_active_max_profit (2026-12-28): renders the active-trade Max Profit
+        // (If Held) badge from the SAME _sessionOptionHighs/_sessionOptionLows values the
+        // Session High/Low display above already tracks — no new tracking source.
+        function _renderMpBadge(postId, tracked) {
+            const badge = document.querySelector(`[data-mp-badge="${postId}"]`);
+            if (!badge) return;
+            const entry = parseFloat(badge.dataset.mpEntry || '');
+            const lot = parseFloat(badge.dataset.mpLot || '');
+            const isSell = badge.dataset.mpSell === '1';
+            if (!entry || !lot || tracked == null) { badge.innerHTML = ''; return; }
+            const pts = isSell ? (entry - tracked) : (tracked - entry);
+            if (pts <= 0) { badge.innerHTML = ''; return; } // tracked value on the wrong side of entry — nothing to show yet
+            const ptsR = Math.round(pts);
+            const rs = Math.round(pts * lot);
+            const pct = Math.round((pts / entry) * 1000) / 10;
+            badge.innerHTML = `📈 Max Profit (If Held) +${ptsR} pts · ₹${rs.toLocaleString()} (+${pct}%)`;
+        }
         // Track session lows for SELL trade cards — keyed by post.id (data-live-low) to prevent cross-trade contamination
         document.querySelectorAll('[data-live-low]').forEach(el => {
             const postId = el.dataset.liveLow;      // post.id of this trade card
@@ -2439,6 +2723,7 @@
                 if (_sessionOptionLows[postId] == null || ltp < _sessionOptionLows[postId])
                     _sessionOptionLows[postId] = ltp;
                 el.textContent = `₹${_sessionOptionLows[postId].toFixed(2)}`;
+                _renderMpBadge(postId, _sessionOptionLows[postId]);
             }
         });
         // Track session highs for BUY trade cards — keyed by post.id (data-post-id on data-live-high elements) to prevent cross-trade contamination
@@ -2454,6 +2739,7 @@
                 if (_sessionOptionHighs[postId] == null || ltp > _sessionOptionHighs[postId])
                     _sessionOptionHighs[postId] = ltp;
                 el.textContent = `₹${_sessionOptionHighs[postId].toFixed(2)}`;
+                _renderMpBadge(postId, _sessionOptionHighs[postId]);
             }
         });
         try { const _d=new Date().toLocaleDateString('en-IN',{timeZone:'Asia/Kolkata'}); sessionStorage.setItem('t2s_uat_peaks',JSON.stringify({date:_d,highs:_sessionOptionHighs,lows:_sessionOptionLows})); } catch(_e){}
@@ -3095,7 +3381,10 @@
             const replyMap = {};
             allReplies.forEach(r => { if(!replyMap[r.parent_id]) replyMap[r.parent_id]=[]; replyMap[r.parent_id].push(r); });
 
-            const closedTrades = tradePosts.filter(p => isTradeFullyClosed(p, replyMap[p.id]||[]) && getTradeState(p, (replyMap[p.id]||[]).filter(r => r.audience !== 'paid_only')) !== 'not_triggered');
+            // checkpoint step25_equitycash (2026-12-28): Equity/Cash Performance is a later
+            // slice (see the Step 25 scoping note) — exclude Equity/Cash posts here so they
+            // never run through Options' P&L/exit-price calculation below.
+            const closedTrades = tradePosts.filter(p => !isEquityTradePost(p.content) && isTradeFullyClosed(p, replyMap[p.id]||[]) && getTradeState(p, (replyMap[p.id]||[]).filter(r => r.audience !== 'paid_only')) !== 'not_triggered');
 
             const tz = {timeZone:'Asia/Kolkata'};
             const tradeData = closedTrades.map(p => {
@@ -3107,7 +3396,14 @@
                 // For SELL: dayHigh (highest premium) and calculateMaxProfit are wrong signals — skip them
                 const dayHighPerf   = extractHighFromReplies(replies);
                 const _closePricePerf = extractClosePriceFromReplies(replies);
-                const _slResolvedPerf = getLastSLNumeric(replies) || (getCurrentSL(replies) === 'Cost (No Loss)' && f.entry && f.entry < 5000 ? f.entry : null);
+                // checkpoint tv07_sl_fallback (2026-12-28): added f.sl fallback — per the approved
+                // TV-07 Decision Record ("no trade is shared without an SL") and the SL/CMP
+                // clarification ("retain the existing SL" when never revised), a trade with no
+                // follow-up SL revision still has its originally-posted SL; this was previously
+                // treated as having no SL at all. Guarded <5000 — f.sl can be a spot/index level
+                // ("SL below 24000"), which must never be used as an option exit price. Rollback:
+                // remove the `|| (f.sl && f.sl < 5000 ? f.sl : null)` clause.
+                const _slResolvedPerf = getLastSLNumeric(replies) || (getCurrentSL(replies) === 'Cost (No Loss)' && f.entry && f.entry < 5000 ? f.entry : null) || (f.sl && f.sl < 5000 ? f.sl : null);
                 const _isSlBreachPerf = _sblAutoClosedPostIds.has(p.id); // Path A: SL-breach-closed → ignore VM close price
                 const exitPricePerf = getWeightedExitPrice(replies, { sl: _slResolvedPerf, closePrice: _isSlBreachPerf ? null : _closePricePerf, isSell: f.action === 'SELL' });
                 const mp = (f.action !== 'SELL' && f.entry) ? calculateMaxProfit(f.entry, replies) : null;
@@ -3115,35 +3411,30 @@
                 const maxPrice = exitPricePerf || validDayHigh || (mp ? mp.max : null);
                 const lotSize = getLotSize(f.instrument);
                 let pnlPts = null, pnlRs = null, isWin = false;
-                // Extract latest CMP from replies (same logic as trade card — replies are newest-first)
-                let latestCmpPerf = null;
-                for (const _rr of replies) {
-                    const _fp2 = parseFollowUpContent(_rr.content||'');
-                    if (_fp2.cmp && _fp2.cmp < 10000) { latestCmpPerf = _fp2.cmp; break; }
-                    if (_fp2.price && _fp2.price < 10000 && (_fp2.type==='cmp_update'||_fp2.type==='status')) { latestCmpPerf = _fp2.price; break; }
-                }
-                const _cumExitPerf = getCumulativeExit(replies);
-                if (f.entry && _cumExitPerf > 0 && _cumExitPerf < 100 && latestCmpPerf && !(_slResolvedPerf && _slResolvedPerf < 5000)) {
-                    // Adjusted-entry method: same formula as trade card for partial-exit + CMP trades
-                    let _bankedPerf = 0;
-                    [...replies].reverse().forEach(_rr => {
-                        const _fp2 = parseFollowUpContent(_rr.content||'');
-                        const _prc2 = _fp2.price || (_fp2.exitPct && _fp2.cmp && _fp2.cmp < 10000 ? _fp2.cmp : null);
-                        if (_fp2.exitPct && _prc2) _bankedPerf += (_prc2 - f.entry) * _fp2.exitPct;
-                    });
-                    const _adjEntryPerf = f.entry - _bankedPerf / (100 - _cumExitPerf);
-                    pnlPts = Math.round((latestCmpPerf - _adjEntryPerf) * _dirMult);
-                    pnlRs = pnlPts * lotSize;
-                    isWin = pnlPts > 0;
-                } else if (f.entry && maxPrice) {
+                // checkpoint tv07_pnl_fix (2026-12-28): removed the independent "adjusted-entry +
+                // latestCmp" formula (same mis-scaled-by-100/remaining% defect as Section 3 — see
+                // TV-07 findings report) and the latestCmpPerf/_cumExitPerf extraction that only
+                // fed it. Performance now uses maxPrice (exitPricePerf-first, line 3116) — the
+                // same authoritative weighted-exit call Section 3 and Section 2.5 already use —
+                // so all three stay numerically consistent for the same trade.
+                // Rollback: restore the latestCmpPerf loop + _cumExitPerf + the adjusted-entry
+                // if-branch above, with the maxPrice branch as its else-if.
+                if (f.entry && maxPrice) {
                     pnlPts = Math.round((maxPrice - f.entry) * _dirMult);
                     pnlRs = pnlPts * lotSize;
                     isWin = pnlPts > 0;
                 }
-                if (pnlPts !== null && pnlPts < 0 && _slResolvedPerf && _slResolvedPerf < 5000 && f.entry) {
-                    const _slDistPts = Math.round((f.entry - _slResolvedPerf) * _dirMult);
-                    if (_slDistPts > 0 && Math.abs(pnlPts) > _slDistPts) { pnlPts = -_slDistPts; pnlRs = pnlPts * lotSize; }
-                }
+                // checkpoint tv07_pnl_fix_r2 (2026-12-28): removed the SL-distance loss cap
+                // (independent Codex review, Round 1, MAJOR finding #1). It capped a recorded
+                // loss that slipped past the resolved SL to the nominal SL-risk distance, which
+                // Section 3 never did — for the same trade (e.g. entry 100, SL 95, full exit
+                // recorded at 80) this produced -20pts in Section 3 but -5pts in Performance.
+                // Approved rule requires actual recorded exit price/quantity to drive P&L and
+                // Section 3/Performance to agree; the cap violated both. Rollback: restore the
+                // `if (pnlPts!==null && pnlPts<0 && _slResolvedPerf && _slResolvedPerf<5000 &&
+                // f.entry) { const _slDistPts = Math.round((f.entry-_slResolvedPerf)*_dirMult);
+                // if (_slDistPts>0 && Math.abs(pnlPts)>_slDistPts) { pnlPts=-_slDistPts;
+                // pnlRs=pnlPts*lotSize; } }` block immediately above this comment.
                 const d = new Date(p.sent_at || p.created_at);
                 return {
                     postId: p.id,
@@ -3746,14 +4037,22 @@
     // Status-only messages don't count as "triggered" — only actual entry/exit signals do
     const _STATUS_ONLY_RE = /^(yet\s+to\s+trigger|not\s+triggered|watching|waiting|will\s+update|update\s+later|let.*see|tracking|monitoring|on\s+watch|avoid\s+(?:now|this|trade)|skip\s+(?:now|this|trade)|don['’]?t\s+(?:take|enter))/i;
     function getTradeState(post, replies) {
+        // checkpoint tv05_cmp_correction (2026-12-28): CMPCORRECT added to the system-marker
+        // test below — a correction's free-text reason (unlike HIGH/LOW/CLOSEPRICE, which are
+        // always bare numbers) could otherwise contain "ignore"/"cancel"/"avoid" and wrongly
+        // flip an unrelated trade to not_triggered. Found by Codex design review, Round 2.
         // Admin saying "ignore/cancel" in any follow-up = order was never triggered, remove from active
-        const hasIgnore = (replies||[]).some(r => /\b(ignore|cancel(?:l?ing|l?ed)?|avoid(?:ing)?)\b/i.test(r.content||''));
+        const hasIgnore = (replies||[]).some(r => {
+            const c = (r.content||'').trim();
+            if (/^\[(HIGH|LOW|CLOSEPRICE|CMPCORRECT):[^\]]*\]$/.test(c)) return false;
+            return /\b(ignore|cancel(?:l?ing|l?ed)?|avoid(?:ing)?)\b/i.test(c);
+        });
         if (hasIgnore) return 'not_triggered';
 
         const validReplies = (replies||[]).filter(r => {
             const c = (r.content||'').trim();
             if (c.includes('[T2S_UNLOCK]')) return false;
-            if (/^\[(HIGH|LOW|CLOSEPRICE):[\d.]+\]$/.test(c)) return false; // RC-5 FIX: VM system markers are not trade signals
+            if (/^\[(HIGH|LOW|CLOSEPRICE|CMPCORRECT):[^\]]*\]$/.test(c)) return false; // RC-5 FIX: VM system markers are not trade signals
             if (_STATUS_ONLY_RE.test(c)) return false; // ignore pure status messages
             return true;
         });
@@ -3891,6 +4190,18 @@
         return `<div style="font-size:0.62rem;color:var(--text-muted);margin-top:1px;line-height:1.4;">${legs.map(l=>`${l.pct}% @₹${l.price}`).join(' / ')}</div>`;
     }
 
+    // checkpoint tv08_active_max_profit (2026-12-28): approved TV-08/§7.1 rule — Max Profit
+    // (If Held) must show for Active trades too, not just Closed (the closed-card fix already
+    // shipped separately). Empty placeholder rendered next to the existing live Session High/Low
+    // row; updateTradeCMPs() fills it in on every tick from the SAME already-tracked
+    // _sessionOptionHighs/_sessionOptionLows values the Session High/Low display itself uses —
+    // no new tracking mechanism, no change to entry/SL/trigger logic.
+    function _mpBadgePlaceholder(postId, isSell, entry, instrument) {
+        if (!entry || !instrument) return '';
+        const lot = getLotSize(instrument);
+        return `<div data-mp-badge="${postId}" data-mp-sell="${isSell?1:0}" data-mp-entry="${entry}" data-mp-lot="${lot}" style="padding:0 12px 6px;font-size:0.68rem;font-weight:700;color:#d97706;"></div>`;
+    }
+
     // Returns numeric option-price SL from most recent SL update reply (replies are newest-first).
     // C1: stop at the FIRST slRevised found (cost or numeric); if cost, return null so the caller's
     // cost-SL fallback fires rather than falling through to a superseded spot SL.
@@ -3960,11 +4271,21 @@
         if (_sblAutoClosedPostIds.has(post.id)) return true; // FSM terminal guard — SL-breach close is one-way; survives LTP bounce
         const reps = [...(replies||[])].reverse();  // oldest → newest; hasHolding reflects most recent action
         let cum=0, hasHolding=false;
+        // checkpoint tv09_hold_cancel (2026-12-28): approved rule (BRD v1.3.1 §24.9) — "A
+        // partial exit does not cancel an active Overnight hold. The hold remains active until
+        // Admin explicitly cancels it or the trade fully closes." Confirmed BLOCKER: the prior
+        // `hasHolding=false` inside the exitPct branch reset the hold on ANY partial exit, even
+        // one that explicitly re-affirmed holding in the same message. Fix: a partial exit no
+        // longer touches hasHolding at all; only an explicit cancel (holdCancelled, the new
+        // additive field in parseFollowUpContent) turns it off. Rollback: remove the
+        // `if (p.holdCancelled) hasHolding=false;` line and restore `hasHolding=false` inside
+        // the `if (p.exitPct)` branch below.
         for (const r of reps) {
             const p = parseFollowUpContent(r.content||'');
             if (p.isHolding) hasHolding=true;
+            if (p.holdCancelled) hasHolding=false;
             if (p.isFullExit) return true;
-            if (p.exitPct) { cum+=p.exitPct; hasHolding=false; }
+            if (p.exitPct) { cum+=p.exitPct; }
         }
         if (cum>=100) return true;
         // SL-breach auto-close: remaining position exits when live CMP crosses the revised premium SL.
@@ -3995,8 +4316,11 @@
         if (!hasHolding) {
             const tz = { timeZone:'Asia/Kolkata' };
             const td = new Date(new Date().toLocaleString('en-US', tz));
-            // After market close (3:30 PM IST), all positions exit — full or partial — unless holding explicitly mentioned
-            if (td.getHours() * 60 + td.getMinutes() >= 15 * 60 + 30) return true;
+            // checkpoint tv09_configurable_cutoff (2026-12-28): corrected from the hardcoded
+            // 3:30 PM to the approved, configurable cutoff (defaults to 3:25 PM) — see
+            // _optionsCutoffMins near the top of the file.
+            // After the Options cutoff (default 3:25 PM IST), all positions exit — full or partial — unless holding explicitly mentioned
+            if (td.getHours() * 60 + td.getMinutes() >= _optionsCutoffMins) return true;
             const postIST = new Date(new Date(post.sent_at||post.created_at).toLocaleString('en-US', tz));
             if (reps.length > 0) {
                 const lrd = new Date(new Date(reps[reps.length - 1].sent_at||reps[reps.length - 1].created_at).toLocaleString('en-US', tz));
@@ -4020,10 +4344,26 @@
             // Intraday auto-close: trade posted today + market closed (pre-market or post-market) + no overnight hold
             if (postIST.toDateString() === td.toDateString()) {
                 const nowMins = td.getHours() * 60 + td.getMinutes();
-                if (nowMins < 9 * 60 + 15 || nowMins >= 15 * 60 + 30) return true;
+                if (nowMins < 9 * 60 + 15 || nowMins >= _optionsCutoffMins) return true; // checkpoint tv09_configurable_cutoff (2026-12-28)
             }
         }
         return false;
+    }
+
+    // checkpoint tv09_hold_cancel (2026-12-28): exposes the same hasHolding computation
+    // isTradeFullyClosed() uses internally, so the active-card OVERNIGHT indicator (BRD v1.3.1
+    // §24.9: "Show OVERNIGHT on the member card while the hold is active") reflects the exact
+    // same state the auto-close logic itself acts on — not a second, separately-computed signal.
+    function isHoldingOvernight(replies) {
+        const reps = [...(replies||[])].reverse();
+        let hasHolding = false;
+        for (const r of reps) {
+            const p = parseFollowUpContent(r.content||'');
+            if (p.isHolding) hasHolding = true;
+            if (p.holdCancelled) hasHolding = false;
+            if (p.isFullExit) return false;
+        }
+        return hasHolding;
     }
 
     function daysSincePost(post) {
@@ -4095,6 +4435,7 @@
         if (/^\[HIGH:[\d.]+\]$/.test(reply.content||'')) return '';
         if (/^\[LOW:[\d.]+\]$/.test(reply.content||'')) return '';
         if (/^\[CLOSEPRICE:[\d.]+\]$/.test(reply.content||'')) return '';
+        if (/^\[CMPCORRECT:[^\]]*\]$/.test(reply.content||'')) return ''; // checkpoint tv05_cmp_correction (2026-12-28)
         const ts = formatPostTime(reply.sent_at||reply.created_at);
         const rawText = stripDisclaimerText(sanitizeHtml(reply.content||'').replace(/\n/g,'<br>'));
 
@@ -4170,6 +4511,849 @@
         }
     }
 
+    // ── EQUITY/CASH TRADE ALERT (Step 25, Slice 1) ───────────────────────────
+    // checkpoint step25_equitycash (2026-12-28): mirrors fetchTradeAlerts' own fetch pattern,
+    // filtered to isEquityTradePost() only. No live CMP auto-trigger in this slice (no cash-
+    // market LTP feed is exposed to the client today — adding one would be a new server.js
+    // endpoint and new market-data polling, both out of this slice's scope per the Step 25
+    // scoping note); entry/SL/target/close events are admin-confirmed via the structured
+    // [EQ_*] follow-up markers, the same "admin confirms, no auto price-react" pattern Options
+    // itself already uses for target hits (t1Hit/t2Hit/t3Hit are also purely text-detected,
+    // never live-CMP-driven).
+    // checkpoint step25_equitycash_slice2 (2026-12-28): added `actualEntry` and `cmp_update`
+    // handling, additive to the Slice 1 function — every pre-existing field's computation for
+    // any pre-existing input is unchanged. actualEntry is BRD §8's "Actual Entry" (the price
+    // trigger was actually confirmed at), kept separate from `lastPrice` (which tracks the
+    // latest known reference price for display and is overwritten by later exits/CMP updates) -
+    // BRD §8: "P&L is based on Actual Entry, not Posted At," and Actual Entry must stay fixed
+    // once set, never drift as later events update lastPrice.
+    function getEquityTradeState(replies) {
+        const sorted = [...(replies||[])].reverse(); // oldest first
+        let state = 'Pending', cumExit = 0, currentSL = null, lastPrice = null, holding = null, actualEntry = null;
+        let editedEntryMode = null, editedEntry = null, editedCandleTimeframe = null;
+        for (const r of sorted) {
+            const p = parseEquityFollowUp(r.content || '');
+            if (p.type === 'triggered') { state = 'Active'; lastPrice = p.price; actualEntry = p.price; }
+            else if (p.type === 'sl_revised') { currentSL = p.price; }
+            else if (p.type === 'exit') {
+                // Codex Round 1 (Slice 2) finding: cumExit was Math.min(100, cumExit+exitPct) —
+                // correct for the final total, but a leg THAT ITSELF carried a bogus/excess
+                // exitPct past the remaining capacity could still set lastPrice from a leg with
+                // zero real weight. Per-leg cap (matching getEquityWeightedExitPrice's own
+                // pattern exactly) + break once fully exited, so no event after 100% can still
+                // influence lastPrice/currentSL/holding.
+                const pct = Math.min(p.exitPct || 0, 100 - cumExit);
+                if (pct > 0) { cumExit += pct; lastPrice = p.price; }
+                if (cumExit >= 100 && state !== 'Cancelled') { state = 'Closed'; break; }
+            }
+            else if (p.type === 'holdtype') { holding = p.holding; }
+            else if (p.type === 'cancelled') { state = 'Cancelled'; }
+            else if (p.type === 'closed') { state = 'Closed'; if (p.price != null) lastPrice = p.price; }
+            else if (p.type === 'cmp_update') { lastPrice = p.price; }
+            // checkpoint step25_equitycash_slice3 (2026-12-28): BRD §6.2 - distinct from
+            // Cancelled (see parseEquityFollowUp's [EQ_NOTTRADED] comment). Only meaningful
+            // pre-entry, matching the admin UI's own Pending-only gating for this action.
+            else if (p.type === 'not_traded') { state = 'Not Traded'; }
+            // checkpoint step25_equitycash_step26 (2026-12-28): BRD §6.2 - "Once active, entry
+            // fields are non-editable." The admin UI only offers this edit while Pending, but
+            // this guard (state === 'Pending' at this point in the loop) makes the data layer
+            // itself refuse to apply an edit_entry event once triggered too, in case one is ever
+            // posted out of order or by a bug - defense in depth, not reliance on UI gating alone.
+            else if (p.type === 'edit_entry' && state === 'Pending') { editedEntryMode = p.entryMode; editedEntry = p.price; editedCandleTimeframe = p.candleTimeframe; }
+        }
+        return { state, cumExit, currentSL, lastPrice, holding, actualEntry, editedEntryMode, editedEntry, editedCandleTimeframe };
+    }
+
+    // checkpoint step25_equitycash_step26 (2026-12-28): resolves the CURRENT entry mode/price/
+    // candle timeframe a trade should display - the latest admin edit if one exists (Pending-
+    // only, per BRD §6.2), otherwise the originally posted values. Used everywhere entry fields
+    // are displayed (the table, M2's hero grid and info card) so an edit is reflected
+    // consistently wherever the trade appears.
+    function getEquityCurrentEntryFields(f, state) {
+        return {
+            entryMode: state.editedEntryMode != null ? state.editedEntryMode : f.entryMode,
+            entry: state.editedEntry != null ? state.editedEntry : f.entry,
+            candleTimeframe: state.editedCandleTimeframe != null ? state.editedCandleTimeframe : f.candleTimeframe
+        };
+    }
+
+    // checkpoint step25_equitycash_slice2 (2026-12-28): BRD §8 — "Reuse the existing Options
+    // weighted-exit P&L methodology for Equity/Cash." Options' own getWeightedExitPrice()/
+    // getExitLegs() are deeply coupled to Options-only infrastructure that doesn't exist here
+    // (VM auto-post exemption, CLOSEPRICE marker, SL-floor-protected closePrice — all tied to a
+    // live monitoring job this project has for Options but not for Equity/Cash stocks). The part
+    // that DOES carry over, per BRD §6.5, is the core formula: a weighted average of each exit
+    // leg's admin-entered actual execution price, weighted by its % of the ORIGINAL 100%
+    // position, rounded to 2dp — identical arithmetic to Options', just without the Options-only
+    // fallback layers BRD itself never asks Equity/Cash to reuse (§6.5 explicitly has Admin
+    // enter the real execution price directly, with no CMP-inferred fallback needed).
+    function getEquityWeightedExitPrice(replies) {
+        const sorted = [...(replies||[])].reverse(); // oldest first
+        let totalPct = 0, weightedSum = 0;
+        for (const r of sorted) {
+            const p = parseEquityFollowUp(r.content || '');
+            if (p.type !== 'exit' || !(p.exitPct > 0) || !(p.price > 0)) continue;
+            const pct = Math.min(p.exitPct, 100 - totalPct); // BRD §6.5: cumulative exits cannot exceed 100%
+            if (pct <= 0) continue;
+            weightedSum += p.price * pct;
+            totalPct += pct;
+            if (totalPct >= 100) break;
+        }
+        return { price: totalPct > 0 ? Math.round(weightedSum / totalPct * 100) / 100 : null, totalPct };
+    }
+
+    // Codex Round 1 (Slice 2) finding: the original getEquityPnl applied the exited legs' own
+    // weighted average price to the WHOLE position (including any still-open remainder) once
+    // any exit existed — a 50%-exit trade with the other 50% still open was priced as if 100%
+    // had exited at the booked leg's price. Fixed by blending: the booked portion contributes at
+    // its own recorded price, the still-open remainder contributes at the latest reference price
+    // (state.lastPrice — kept current by [EQ_CMP:...] updates or by an [EQ_CLOSE:...] price when
+    // the trade closes with less than 100% of its legs recorded as EQ_EXIT events). Once 100% has
+    // genuinely exited via EQ_EXIT legs, the blend collapses to the pure weighted average, same
+    // as before.
+    function getEquityEffectivePrice(state, weightedExit) {
+        if (weightedExit.totalPct >= 100) return weightedExit.price;
+        if (weightedExit.totalPct > 0) {
+            if (state.lastPrice == null) return null;
+            const remainderPct = 100 - weightedExit.totalPct;
+            const blended = (weightedExit.price * weightedExit.totalPct + state.lastPrice * remainderPct) / 100;
+            return Math.round(blended * 100) / 100;
+        }
+        return state.lastPrice;
+    }
+
+    // BRD §8: BUY profit increases as price rises, SELL as price falls; P&L based on Actual
+    // Entry, not Posted At; baseline calculation quantity 200 shares (backend-configurable here
+    // as a single constant, matching "not a member-specific position" — never multiplied by any
+    // real holding). Returns null when there is no Actual Entry yet (BRD §6.6: "For never-
+    // triggered trades, do not show artificial entry prices or P&L").
+    const EQUITY_PNL_BASELINE_QTY = 200;
+    function getEquityPnl(f, state, weightedExit) {
+        if (state.actualEntry == null) return null;
+        const refPrice = getEquityEffectivePrice(state, weightedExit);
+        if (refPrice == null) return null;
+        const dirMult = f.action === 'SELL' ? -1 : 1;
+        const pnlPts = Math.round((refPrice - state.actualEntry) * dirMult * 100) / 100;
+        const pnlRs = Math.round(pnlPts * EQUITY_PNL_BASELINE_QTY);
+        const pnlPct = state.actualEntry ? Math.round((pnlPts / state.actualEntry) * 1000) / 10 : 0;
+        // Codex Round 1 (Slice 2) finding: isFinal was weightedExit.totalPct>=100 only, so a
+        // trade closed via [EQ_CLOSE:...] with less than 100% in EQ_EXIT legs still showed
+        // "Current" instead of "Final" Profit/Loss. BRD §8 requires closed trades to show final
+        // P&L — isFinal now follows the trade's actual state, not just the exit-leg total.
+        return { pnlPts, pnlRs, pnlPct, isFinal: state.state === 'Closed' };
+    }
+
+    async function fetchEquityTradeAlerts() {
+        const container = document.getElementById('equity-alert-container');
+        if (!container) return;
+        try {
+            const [posts, allReplies] = await Promise.all([
+                sbFetch('posts?is_deleted=eq.false&post_type=eq.trade_alert&parent_id=is.null&order=sent_at.desc&limit=200', { method: 'GET' }),
+                sbFetch('posts?is_deleted=eq.false&parent_id=not.is.null&order=sent_at.desc&limit=1000', { method: 'GET' })
+            ]);
+            const equityPosts = posts.filter(p => isEquityTradePost(p.content));
+            const replyMap = {};
+            allReplies.forEach(r => { if (!replyMap[r.parent_id]) replyMap[r.parent_id] = []; replyMap[r.parent_id].push(r); });
+            const composeDiv = document.getElementById('admin-equity-compose');
+            if (composeDiv) composeDiv.style.display = _cachedIsAdmin ? 'block' : 'none'; // same global checkPwaResolveAlert() already uses
+            renderEquityTradeAlerts(equityPosts, replyMap);
+            container.dataset.loaded = '1';
+        } catch (e) {
+            console.error('fetchEquityTradeAlerts failed:', e);
+            container.innerHTML = '<div style="text-align:center;padding:20px;color:#888;font-size:0.85rem;">Could not load Equity/Cash trades.</div>';
+        }
+    }
+
+    // checkpoint step25_equitycash_slice2 (2026-12-28): module-level cache so the M2 detail
+    // modal (openEquityTradeDetail) can look up a trade's post+replies without a re-fetch —
+    // populated every time the table renders, read-only elsewhere.
+    let _eqPostCache = {}, _eqReplyCache = {};
+    // checkpoint step25_equitycash_slice3 (2026-12-28): _eqOrderedIds backs Previous/Next Stock
+    // navigation in M2 (same latest-publication-first order M1 shows); _eqLastPosts/
+    // _eqLastReplyMap let the filter pills re-render without a re-fetch; _eqActiveFilter is the
+    // currently-selected pill (per BRD §10.1/the design track's M1 spec: All Trades default,
+    // Active, Pending, Closed — Cancelled/Not Traded/Tracking Stopped grouped under "Closed" for
+    // the PILL only; each row still shows its own real, specific status, never relabeled).
+    let _eqOrderedIds = [], _eqLastPosts = [], _eqLastReplyMap = {}, _eqActiveFilter = 'All';
+
+    // BRD §10.1 — Excel-style table, frozen first column + header, horizontal scroll, no
+    // cards/charts. Columns: Stock, Status/P&L, Entry Condition, Posted At, CMP, Initial SL,
+    // Current SL, T1/T2/T3. M3 timeline and Previous/Next nav are wired from this table's rows
+    // (see openEquityTradeDetail/_eqOrderedIds). Codex Round 2 (Slice 3) finding: the filter
+    // pills below are a listing-usability enhancement only — NOT a substitute for Admin History
+    // (A4), which remains fully deferred (no separate read-only history view, no date-range/
+    // direction/holding-type filters, no A4 history columns; see the Step 25 Slice 3
+    // implementation report §2f/§3).
+    function renderEquityTradeAlerts(posts, replyMap, filter) {
+        const container = document.getElementById('equity-alert-container');
+        if (!container) return;
+        if (filter) _eqActiveFilter = filter;
+        _eqLastPosts = posts; _eqLastReplyMap = replyMap;
+        _eqPostCache = {}; _eqReplyCache = {};
+        posts.forEach(p => { _eqPostCache[p.id] = p; _eqReplyCache[p.id] = replyMap[p.id] || []; });
+        _eqOrderedIds = posts.map(p => p.id); // posts already arrive latest-publication-first (sent_at.desc)
+
+        const pillHtml = ['All', 'Active', 'Pending', 'Closed'].map(name =>
+            `<button class="t2s-subtab-btn${_eqActiveFilter === name ? ' on' : ''}" onclick="renderEquityTradeAlerts(_eqLastPosts,_eqLastReplyMap,'${name}')" style="padding:5px 12px;border-radius:14px;border:1px solid var(--border);background:${_eqActiveFilter === name ? 'var(--primary)' : '#fff'};color:${_eqActiveFilter === name ? '#fff' : 'var(--text-main)'};font-weight:700;font-size:0.72rem;cursor:pointer;font-family:inherit;margin:0 5px 8px 0;">${name}</button>`
+        ).join('');
+
+        if (!posts.length) {
+            container.innerHTML = pillHtml + '<div style="text-align:center;padding:30px;color:#888;font-size:0.85rem;">No Equity/Cash trades yet.</div>';
+            return;
+        }
+        const groups = { Pending: [], Active: [], Closed: [], Cancelled: [], 'Not Traded': [] };
+        posts.forEach(p => {
+            const f = extractEquityTradeFields(p.content);
+            const st = getEquityTradeState(replyMap[p.id] || []);
+            (groups[st.state] || groups.Pending).push({ post: p, f, st });
+        });
+        // BRD M1 / design track: Pending, Active, Closed, Cancelled groups, latest-first within
+        // each. "Closed" pill also shows Cancelled/Not Traded rows (design track: "Member-facing
+        // grouping may combine Cancelled, Not Traded/Skipped and Tracking Stopped where
+        // appropriate, but backend statuses remain distinct") - each row's own Status cell still
+        // shows its real, specific status, never relabeled "Closed".
+        let order = ['Pending', 'Active', 'Closed', 'Cancelled', 'Not Traded'];
+        if (_eqActiveFilter !== 'All') {
+            order = _eqActiveFilter === 'Closed' ? ['Closed', 'Cancelled', 'Not Traded'] : [_eqActiveFilter];
+        }
+        let html = pillHtml + '<div style="overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--border);border-radius:10px;"><table style="border-collapse:collapse;width:100%;min-width:640px;font-size:0.78rem;">';
+        html += `<thead><tr style="background:var(--primary-light);">
+            <th style="position:sticky;left:0;z-index:2;background:var(--primary-light);padding:8px 10px;text-align:left;white-space:nowrap;">Stock</th>
+            <th style="padding:8px 10px;text-align:left;white-space:nowrap;">Status / P&amp;L</th>
+            <th style="padding:8px 10px;text-align:left;white-space:nowrap;">Entry Condition</th>
+            <th style="padding:8px 10px;text-align:left;white-space:nowrap;">Posted At</th>
+            <th style="padding:8px 10px;text-align:left;white-space:nowrap;">CMP</th>
+            <th style="padding:8px 10px;text-align:left;white-space:nowrap;">Initial SL</th>
+            <th style="padding:8px 10px;text-align:left;white-space:nowrap;">Current SL</th>
+            <th style="padding:8px 10px;text-align:left;white-space:nowrap;">T1 / T2</th>
+        </tr></thead><tbody>`;
+        order.forEach(groupName => {
+            const rows = groups[groupName];
+            if (!rows.length) return;
+            html += `<tr><td colspan="8" style="position:sticky;left:0;background:#f6f3ee;padding:5px 10px;font-weight:700;font-size:0.68rem;text-transform:uppercase;letter-spacing:0.04em;color:var(--text-muted);">${groupName}</td></tr>`;
+            rows.forEach(({ post, f, st }) => {
+                const replies = replyMap[post.id] || [];
+                // Slice 2 fix: this cell previously computed P&L off f.entry (the posted/planned
+                // Entry Price), not Actual Entry — contradicted BRD §8 ("P&L is based on Actual
+                // Entry, not Posted At"). Now uses the same getEquityPnl() the M2 detail view
+                // uses, so the list and detail P&L can never disagree.
+                const we = getEquityWeightedExitPrice(replies);
+                const pnl = getEquityPnl(f, st, we);
+                let plCell = '—';
+                if (pnl) {
+                    const cls = pnl.pnlPts >= 0 ? 'val-up' : 'val-down';
+                    plCell = `<span class="${cls}">${pnl.pnlPts >= 0 ? '+' : ''}${pnl.pnlPts} (${pnl.pnlPts >= 0 ? '+' : ''}${pnl.pnlPct}%)</span>`;
+                }
+                const dateStr = formatPostTime(post.sent_at || post.created_at);
+                const targetsStr = Object.keys(f.targets).length ? Object.entries(f.targets).map(([k, v]) => `${k}:${v}`).join(' / ') : '—';
+                // checkpoint step25_equitycash_step26 (2026-12-28): resolved (edit-aware) entry
+                // fields for display — BRD §6.2's Pending entry edit must show everywhere the
+                // trade appears, not just in the detail view.
+                const cef = getEquityCurrentEntryFields(f, st);
+                html += `<tr style="border-top:1px solid var(--border);cursor:pointer;" onclick="openEquityTradeDetail('${post.id}')">
+                    <td style="position:sticky;left:0;z-index:1;background:#fff;padding:8px 10px;font-weight:700;white-space:nowrap;">${sanitizeHtml(f.stock || '—')}<br><span style="font-size:0.65rem;font-weight:500;color:${f.action === 'SELL' ? '#b91c1c' : '#15803d'};">${f.action || ''}</span></td>
+                    <td style="padding:8px 10px;white-space:nowrap;">${st.state}${plCell !== '—' ? '<br>' + plCell : ''}</td>
+                    <td style="padding:8px 10px;white-space:nowrap;">${sanitizeHtml(cef.entryMode || '—')} ₹${cef.entry ?? '—'}</td>
+                    <td style="padding:8px 10px;white-space:nowrap;">${dateStr}</td>
+                    <td style="padding:8px 10px;white-space:nowrap;">${st.lastPrice != null ? '₹' + st.lastPrice : '—'}</td>
+                    <td style="padding:8px 10px;white-space:nowrap;">${f.sl != null ? '₹' + f.sl : '—'}</td>
+                    <td style="padding:8px 10px;white-space:nowrap;">${st.currentSL != null ? '₹' + st.currentSL : (f.sl != null ? '₹' + f.sl : '—')}</td>
+                    <td style="padding:8px 10px;white-space:nowrap;">${targetsStr}</td>
+                </tr>`;
+            });
+        });
+        html += '</tbody></table></div>';
+        container.innerHTML = html;
+    }
+
+    // ── EQUITY/CASH TRADE DETAIL — M2 (Step 25 Slices 2-3) ───────────────────
+    // checkpoint step25_equitycash_slice2 (2026-12-28): hero grid, P&L row, target chips, trade
+    // info card, exit history, Why This Trade; admin Record Exit / Update CMP controls (A3).
+    // checkpoint step25_equitycash_slice3 (2026-12-28): Previous/Next Stock nav, "View Timeline"
+    // → M3, Cancel/Close/Not Traded admin controls added below.
+    // Target-achieved heuristic: a target counts as achieved if any recorded exit reached it or
+    // better in the trade's direction (BUY: exit price >= target; SELL: exit price <= target).
+    // This slice has no live price feed to detect an unrealized "target touched" moment (see the
+    // Slice 1 report §2d) — achievement is inferred only from admin-recorded exits.
+    function getEquityTargetsAchieved(f, replies) {
+        const dirMult = f.action === 'SELL' ? -1 : 1;
+        const exitPrices = [];
+        [...(replies || [])].reverse().forEach(r => {
+            const p = parseEquityFollowUp(r.content || '');
+            if (p.type === 'exit' && p.price > 0) exitPrices.push(p.price);
+        });
+        const achieved = {};
+        Object.entries(f.targets || {}).forEach(([k, tgt]) => {
+            achieved[k] = exitPrices.some(price => (price - tgt) * dirMult >= 0);
+        });
+        return achieved;
+    }
+
+    function openEquityTradeDetail(postId) {
+        const post = _eqPostCache[postId];
+        if (!post) return;
+        const replies = _eqReplyCache[postId] || [];
+        const f = extractEquityTradeFields(post.content);
+        const st = getEquityTradeState(replies);
+        const we = getEquityWeightedExitPrice(replies);
+        const pnl = getEquityPnl(f, st, we);
+        const achieved = getEquityTargetsAchieved(f, replies);
+        // checkpoint step25_equitycash_step26 (2026-12-28): resolved (edit-aware) entry fields -
+        // reflects the latest Pending-stage edit (BRD §6.2) wherever entry fields are displayed.
+        const cef = getEquityCurrentEntryFields(f, st);
+
+        // checkpoint step25_equitycash_slice3 (2026-12-28): Previous/Next Stock navigation,
+        // cycling through _eqOrderedIds — the same latest-publication-first order the table
+        // (M1) currently shows, per the design track's M2 spec.
+        const idx = _eqOrderedIds.indexOf(postId);
+        const prevId = idx > 0 ? _eqOrderedIds[idx - 1] : null;
+        const nextId = idx >= 0 && idx < _eqOrderedIds.length - 1 ? _eqOrderedIds[idx + 1] : null;
+        let html = `<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
+            <button onclick="${prevId ? `openEquityTradeDetail('${prevId}')` : ''}" ${prevId ? '' : 'disabled'} style="background:none;border:none;font-size:1.1rem;color:${prevId ? 'var(--primary)' : 'var(--text-muted)'};cursor:${prevId ? 'pointer' : 'default'};padding:4px 8px;">‹ Prev</button>
+            <button onclick="${nextId ? `openEquityTradeDetail('${nextId}')` : ''}" ${nextId ? '' : 'disabled'} style="background:none;border:none;font-size:1.1rem;color:${nextId ? 'var(--primary)' : 'var(--text-muted)'};cursor:${nextId ? 'pointer' : 'default'};padding:4px 8px;">Next ›</button>
+        </div>`;
+
+        html += `<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">
+            <span style="font-size:0.72rem;font-weight:700;padding:2px 8px;border-radius:10px;background:${f.action === 'SELL' ? '#fee2e2' : '#dcfce7'};color:${f.action === 'SELL' ? '#b91c1c' : '#15803d'};">${f.action || ''}</span>
+            <span style="font-size:1.05rem;font-weight:700;">${sanitizeHtml(f.stock || '—')}</span>
+            <span style="font-size:0.7rem;font-weight:700;padding:2px 8px;border-radius:10px;background:var(--primary-light);color:var(--primary);">${st.state}</span>
+        </div>`;
+
+        html += '<div class="eq-hero-grid">';
+        html += `<div class="eq-hero-cell"><div class="eq-hero-label">Trigger Price</div><div class="eq-hero-value">${sanitizeHtml(cef.entryMode || '')} ₹${cef.entry ?? '—'}</div></div>`;
+        html += `<div class="eq-hero-cell"><div class="eq-hero-label">Actual Entry</div><div class="eq-hero-value">${st.actualEntry != null ? '₹' + st.actualEntry : '— (not yet triggered)'}</div></div>`;
+        html += `<div class="eq-hero-cell"><div class="eq-hero-label">CMP</div><div class="eq-hero-value">${st.lastPrice != null ? '₹' + st.lastPrice : '—'}</div></div>`;
+        const slChanged = st.currentSL != null && st.currentSL !== f.sl;
+        html += `<div class="eq-hero-cell"><div class="eq-hero-label">Current SL</div><div class="eq-hero-value">${slChanged ? `<span style="text-decoration:line-through;color:var(--text-muted);font-weight:400;">₹${f.sl}</span> ₹${st.currentSL}` : (f.sl != null ? '₹' + f.sl : '—')}</div></div>`;
+        html += '</div>';
+
+        if (pnl) {
+            const isFinal = pnl.isFinal;
+            const up = pnl.pnlPts >= 0;
+            html += `<div class="eq-pl-row" style="background:${up ? '#dcfce7' : '#fee2e2'};">
+                <div style="font-size:0.68rem;font-weight:700;text-transform:uppercase;letter-spacing:0.03em;color:${up ? '#15803d' : '#b91c1c'};margin-bottom:3px;">${isFinal ? 'Final' : 'Current'} Profit/Loss</div>
+                <div style="font-size:1.3rem;font-weight:800;color:${up ? '#15803d' : '#b91c1c'};">${up ? '+' : ''}₹${pnl.pnlRs} (${up ? '+' : ''}${pnl.pnlPct}%)</div>
+            </div>`;
+        } else {
+            html += `<div class="eq-pl-row" style="background:var(--bg);"><div style="font-size:0.8rem;color:var(--text-muted);">— (not yet triggered)</div></div>`;
+        }
+
+        const targetEntries = Object.entries(f.targets || {});
+        html += '<div style="margin-bottom:12px;">';
+        if (!targetEntries.length) {
+            html += '<span class="eq-target-chip">Open Target</span>';
+        } else {
+            targetEntries.forEach(([k, v]) => {
+                html += `<span class="eq-target-chip${achieved[k] ? ' achieved' : ''}">${achieved[k] ? '✓ ' : ''}₹${v}</span>`;
+            });
+        }
+        html += '</div>';
+
+        html += '<div class="eq-info-card">';
+        html += `<div class="eq-info-row"><span class="eq-info-label">Entry Condition</span><span class="eq-info-value">${sanitizeHtml(cef.entryMode || '—')}</span></div>`;
+        if (cef.candleTimeframe) html += `<div class="eq-info-row"><span class="eq-info-label">Candle Timeframe</span><span class="eq-info-value">${sanitizeHtml(cef.candleTimeframe)}</span></div>`;
+        html += `<div class="eq-info-row"><span class="eq-info-label">Holding Type</span><span class="eq-info-value">${sanitizeHtml(st.holding || f.holding || 'Overnight')}</span></div>`;
+        html += `<div class="eq-info-row"><span class="eq-info-label">Initial SL</span><span class="eq-info-value">${f.sl != null ? '₹' + f.sl : '—'}</span></div>`;
+        html += `<div class="eq-info-row"><span class="eq-info-label">Posted At (CMP)</span><span class="eq-info-value">${f.publicationCmp != null ? '₹' + f.publicationCmp : '—'}</span></div>`;
+        html += `<div class="eq-info-row"><span class="eq-info-label">Posted At (Time)</span><span class="eq-info-value">${formatPostTime(post.sent_at || post.created_at)}</span></div>`;
+        html += '</div>';
+
+        const exitEvents = [];
+        [...replies].reverse().forEach(r => {
+            const p = parseEquityFollowUp(r.content || '');
+            if (p.type === 'exit') exitEvents.push(p);
+        });
+        if (exitEvents.length) {
+            html += '<div style="font-size:0.72rem;font-weight:700;color:var(--text-muted);text-transform:uppercase;margin-bottom:4px;">Exit History</div>';
+            exitEvents.forEach(ev => {
+                html += `<div class="eq-exit-item">${ev.exitPct}% at ₹${ev.price}${ev.exitLabel ? ' — ' + sanitizeHtml(ev.exitLabel) : ''}</div>`;
+            });
+        }
+
+        if (f.reason) {
+            html += `<div class="why-section" style="margin-top:10px;"><div class="why-label">📝 Why this trade</div><div class="why-content">${sanitizeHtml(f.reason)}</div></div>`;
+        }
+
+        // A3 — admin-only controls. Record Exit / Update CMP / Close Trade are scoped to Active
+        // trades; Cancel Trade / Mark Not Traded are scoped to Pending trades (pre-entry only,
+        // per BRD §6.6 — Cancel/Not Traded apply before a trade has triggered; once Active, the
+        // only way out is Close Trade or a full Custom Exit).
+        if (_cachedIsAdmin && st.state === 'Active') {
+            html += `<div style="margin-top:14px;border-top:1px solid var(--border);padding-top:12px;">
+                <div id="eq-exit-box-${post.id}" style="display:none;margin-bottom:10px;">
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px;">
+                        <input type="number" id="eq-exit-pct-${post.id}" placeholder="% of original" min="1" max="100" style="border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:16px;font-family:inherit;outline:none;width:100%;box-sizing:border-box;">
+                        <input type="number" id="eq-exit-price-${post.id}" step="0.05" placeholder="Actual exit price ₹" style="border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:16px;font-family:inherit;outline:none;width:100%;box-sizing:border-box;">
+                    </div>
+                    <input type="text" id="eq-exit-label-${post.id}" placeholder="Label (optional, e.g. T1 hit)" style="border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:16px;font-family:inherit;outline:none;width:100%;box-sizing:border-box;margin-bottom:6px;">
+                    <div class="admin-compose-row">
+                        <button class="admin-compose-cancel" onclick="document.getElementById('eq-exit-box-${post.id}').style.display='none'">Cancel</button>
+                        <button class="admin-compose-send" id="eq-exit-send-${post.id}" onclick="submitEquityExit('${post.id}')">Record Exit →</button>
+                    </div>
+                </div>
+                <div id="eq-cmp-box-${post.id}" style="display:none;margin-bottom:10px;">
+                    <div style="display:grid;grid-template-columns:1fr auto;gap:6px;">
+                        <input type="number" id="eq-cmp-price-${post.id}" step="0.05" placeholder="New CMP ₹" style="border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:16px;font-family:inherit;outline:none;width:100%;box-sizing:border-box;">
+                        <button class="admin-compose-send" style="margin:0;" onclick="submitEquityCmpUpdate('${post.id}')">Update →</button>
+                    </div>
+                    <div style="font-size:0.68rem;color:var(--text-muted);margin-top:4px;">Display-only reference price. No separate member notification is sent for a CMP update.</div>
+                </div>
+                <div id="eq-close-box-${post.id}" style="display:none;margin-bottom:10px;">
+                    ${buildEquityReasonSelectHtml(post.id, 'close')}
+                    <input type="number" id="eq-close-price-${post.id}" step="0.05" placeholder="Final exit price ₹" style="border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:16px;font-family:inherit;outline:none;width:100%;box-sizing:border-box;margin:6px 0;">
+                    <textarea id="eq-close-remarks-${post.id}" placeholder="Remarks (mandatory if 'Other')" class="admin-compose-textarea" style="min-height:45px;margin-bottom:6px;font-size:16px;"></textarea>
+                    <div class="admin-compose-row">
+                        <button class="admin-compose-cancel" onclick="document.getElementById('eq-close-box-${post.id}').style.display='none'">Cancel</button>
+                        <button class="admin-compose-send" id="eq-close-send-${post.id}" onclick="submitEquityClose('${post.id}')">Close Trade →</button>
+                    </div>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button class="admin-compose-send" style="margin:0;flex:1;" onclick="const b=document.getElementById('eq-exit-box-${post.id}');b.style.display=b.style.display==='none'?'block':'none';">Record Exit</button>
+                    <button class="admin-compose-send" style="margin:0;flex:1;background:var(--text-muted);" onclick="const b=document.getElementById('eq-cmp-box-${post.id}');b.style.display=b.style.display==='none'?'block':'none';">Update CMP</button>
+                    <button class="admin-compose-send" style="margin:0;flex:1;background:#b91c1c;" onclick="const b=document.getElementById('eq-close-box-${post.id}');b.style.display=b.style.display==='none'?'block':'none';">Close Trade</button>
+                </div>
+            </div>`;
+        } else if (_cachedIsAdmin && st.state === 'Pending') {
+            // Codex Round 1 (Slice 3) finding: "Mark Not Traded" was offered on every Pending
+            // trade. BRD §6.2 ties this status to one specific condition only - "if a candle-
+            // based trade's target levels are crossed before entry triggers" - not a general
+            // pre-entry cancellation alternative. Gated here to Candle-based trades with at
+            // least one target defined (the only trades this condition can ever apply to); the
+            // confirmation dialog itself now has the admin explicitly attest to that exact BRD
+            // condition, since there is no live price feed to verify it automatically (same
+            // scope boundary as every other admin-confirmed action in this slice). Uses the
+            // resolved (edit-aware) entry mode/targets, so eligibility follows the CURRENT
+            // settings, not the originally posted ones.
+            const notTradedEligible = cef.entryMode === 'Candle-based' && Object.keys(f.targets || {}).length > 0;
+            html += `<div style="margin-top:14px;border-top:1px solid var(--border);padding-top:12px;">
+                <div id="eq-cancel-box-${post.id}" style="display:none;margin-bottom:10px;">
+                    ${buildEquityReasonSelectHtml(post.id, 'cancel')}
+                    <textarea id="eq-cancel-remarks-${post.id}" placeholder="Remarks (mandatory if 'Other')" class="admin-compose-textarea" style="min-height:45px;margin:6px 0;font-size:16px;"></textarea>
+                    <div class="admin-compose-row">
+                        <button class="admin-compose-cancel" onclick="document.getElementById('eq-cancel-box-${post.id}').style.display='none'">Back</button>
+                        <button class="admin-compose-send" id="eq-cancel-send-${post.id}" onclick="submitEquityCancel('${post.id}')">Cancel Trade →</button>
+                    </div>
+                </div>
+                <!-- checkpoint step25_equitycash_step26 (2026-12-28): BRD §6.2 - "Pending trade:
+                Admin may edit entry condition, trigger price and candle timeframe. Changes
+                require explicit Save, validation, old/new audit records and member
+                notification." "Member notification" = visibility of the change in the app (the
+                same pattern already used for every other change in this feature) - not a new
+                push channel. -->
+                <div id="eq-edit-entry-box-${post.id}" style="display:none;margin-bottom:10px;">
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px;">
+                        <select id="eq-edit-mode-${post.id}" onchange="const r=document.getElementById('eq-edit-candle-row-${post.id}');r.style.display=this.value==='Candle-based'?'grid':'none';" style="width:100%;border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:0.82rem;font-family:inherit;color:var(--text-main);background:#fff;outline:none;box-sizing:border-box;">
+                            <option value="Above"${cef.entryMode === 'Above' ? ' selected' : ''}>Above</option>
+                            <option value="Below"${cef.entryMode === 'Below' ? ' selected' : ''}>Below</option>
+                            <option value="Crosses Above"${cef.entryMode === 'Crosses Above' ? ' selected' : ''}>Crosses Above</option>
+                            <option value="Crosses Below"${cef.entryMode === 'Crosses Below' ? ' selected' : ''}>Crosses Below</option>
+                            <option value="Candle-based"${cef.entryMode === 'Candle-based' ? ' selected' : ''}>Candle-based</option>
+                        </select>
+                        <input type="number" id="eq-edit-entry-${post.id}" step="0.05" value="${cef.entry ?? ''}" placeholder="New trigger price ₹" style="border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:16px;font-family:inherit;outline:none;width:100%;box-sizing:border-box;">
+                    </div>
+                    <div id="eq-edit-candle-row-${post.id}" style="display:${cef.entryMode === 'Candle-based' ? 'grid' : 'none'};grid-template-columns:1fr;gap:6px;margin-bottom:6px;">
+                        <select id="eq-edit-candle-tf-${post.id}" style="width:100%;border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:0.82rem;font-family:inherit;color:var(--text-main);background:#fff;outline:none;box-sizing:border-box;">
+                            <option value="5m"${cef.candleTimeframe === '5m' ? ' selected' : ''}>5 min</option>
+                            <option value="15m"${cef.candleTimeframe === '15m' ? ' selected' : ''}>15 min</option>
+                            <option value="30m"${cef.candleTimeframe === '30m' ? ' selected' : ''}>30 min</option>
+                            <option value="Daily"${cef.candleTimeframe === 'Daily' ? ' selected' : ''}>Daily</option>
+                            <option value="Weekly"${cef.candleTimeframe === 'Weekly' ? ' selected' : ''}>Weekly</option>
+                        </select>
+                    </div>
+                    <input type="number" id="eq-edit-cmp-${post.id}" step="0.05" placeholder="Current CMP ₹ (to validate against)" style="border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:16px;font-family:inherit;outline:none;width:100%;box-sizing:border-box;margin-bottom:6px;">
+                    <div class="admin-compose-row">
+                        <button class="admin-compose-cancel" onclick="document.getElementById('eq-edit-entry-box-${post.id}').style.display='none'">Cancel</button>
+                        <button class="admin-compose-send" id="eq-edit-entry-send-${post.id}" onclick="submitEquityEditEntry('${post.id}')">Save Changes →</button>
+                    </div>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button class="admin-compose-send" style="margin:0;flex:1;" onclick="const b=document.getElementById('eq-edit-entry-box-${post.id}');b.style.display=b.style.display==='none'?'block':'none';">Edit Entry</button>
+                    <button class="admin-compose-send" style="margin:0;flex:1;background:#b91c1c;" onclick="const b=document.getElementById('eq-cancel-box-${post.id}');b.style.display=b.style.display==='none'?'block':'none';">Cancel Trade</button>
+                    ${notTradedEligible ? `<button class="admin-compose-send" style="margin:0;flex:1;background:var(--text-muted);" onclick="submitEquityNotTraded('${post.id}')">Mark Not Traded</button>` : ''}
+                </div>
+            </div>`;
+        }
+
+        // Codex Round 1 (Step 26) finding 3: Current SL and Holding Type were both offered on
+        // Pending-or-Active, but BRD §6.3 is silent on SL's lifecycle restriction (design
+        // track's A3 spec fills that gap with "Pending or Active" - no conflict, kept as-is)
+        // while BRD §6.4 explicitly restricts holding-type changes to "while the trade is
+        // active" - an explicit BRD business-rule restriction the design track's broader
+        // wording cannot override, per the owner's own source hierarchy
+        // (Trade2Spend_Step25_Design_Discrepancies_Record.md). Split into two separately-gated
+        // controls accordingly.
+        if (_cachedIsAdmin && (st.state === 'Active' || st.state === 'Pending')) {
+            html += `<div style="margin-top:10px;">
+                <div id="eq-sl-box-${post.id}" style="display:none;margin-bottom:10px;">
+                    <input type="number" id="eq-sl-new-${post.id}" step="0.05" placeholder="New Stop Loss ₹" style="border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:16px;font-family:inherit;outline:none;width:100%;box-sizing:border-box;margin-bottom:6px;">
+                    <div class="admin-compose-row">
+                        <button class="admin-compose-cancel" onclick="document.getElementById('eq-sl-box-${post.id}').style.display='none'">Cancel</button>
+                        <button class="admin-compose-send" id="eq-sl-send-${post.id}" onclick="submitEquitySlRevision('${post.id}')">Save SL →</button>
+                    </div>
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <button class="admin-compose-send" style="margin:0;flex:1;" onclick="const b=document.getElementById('eq-sl-box-${post.id}');b.style.display=b.style.display==='none'?'block':'none';">Revise SL</button>
+                    ${st.state === 'Active' ? `<button class="admin-compose-send" style="margin:0;flex:1;background:var(--text-muted);" onclick="submitEquityHoldingToggle('${post.id}')">Switch to ${(st.holding || f.holding || 'Overnight') === 'Overnight' ? 'Intraday' : 'Overnight'}</button>` : ''}
+                </div>
+            </div>`;
+        }
+
+        html += `<div style="text-align:center;margin-top:14px;"><button onclick="openEquityTimeline('${post.id}')" style="background:var(--primary-light);color:var(--primary);border:none;border-radius:20px;padding:8px 18px;font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;">🕐 View Timeline</button></div>`;
+
+        document.getElementById('eq-detail-content').innerHTML = html;
+        document.getElementById('eqDetailModal').style.display = 'flex';
+    }
+
+    // BRD §6.6 — exact reason lists. Cancel: remarks optional except mandatory for "Other".
+    // Close: remarks mandatory for "Other" (both enforced in the matching submit function).
+    const EQ_CANCEL_REASONS = ['Price moved in the opposite direction', 'Price crossed our Stop Loss before entry', 'Stock no longer moving as expected', 'Market conditions changed', 'Another stock looks better', 'I no longer want to take this trade', 'Other'];
+    const EQ_CLOSE_REASONS = ['Booked profit', 'Price moving opposite direction', 'Stock not moving as expected', 'Market conditions changed', 'Profit good enough—not waiting', 'Want to limit further loss', 'Another opportunity looks better', 'Closing for safety', 'Other'];
+    function buildEquityReasonSelectHtml(postId, kind) {
+        const reasons = kind === 'cancel' ? EQ_CANCEL_REASONS : EQ_CLOSE_REASONS;
+        const opts = reasons.map(r => `<option value="${sanitizeHtml(r)}">${sanitizeHtml(r)}</option>`).join('');
+        return `<select id="eq-${kind}-reason-${postId}" style="width:100%;border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:0.82rem;font-family:inherit;color:var(--text-main);background:#fff;outline:none;box-sizing:border-box;">${opts}</select>`;
+    }
+
+    function closeEquityTradeDetail() {
+        document.getElementById('eqDetailModal').style.display = 'none';
+    }
+
+    // BRD §6.5: Admin may record multiple Custom Exits; percentage-based against the ORIGINAL
+    // 100% position; cumulative exits cannot exceed 100%; Admin manually enters the actual
+    // execution price (whether or not a CMP is available — there is none here, this field IS
+    // the execution price); member-facing presentation shows a normal exit, never disclosing
+    // Admin involvement (satisfied here the same way as Options: the exit simply appears as a
+    // structured event, nothing in the member-facing rendering names Admin as having "recorded"
+    // it — Slice 3's Activity timeline will need to preserve this same rule when it renders
+    // exit events).
+    // Codex Round 1 (Slice 2) finding: the 100%-cap check read from _eqReplyCache, populated on
+    // the last render — stale by the time of a rapid double-click or a second admin's concurrent
+    // submission, letting two exits together exceed 100% on the client side. Mitigated here by
+    // (a) disabling the button for the duration of the request, closing the single-click race,
+    // and (b) re-fetching this trade's replies fresh from Supabase immediately before checking
+    // the cap, instead of trusting the cache. This narrows but cannot fully close the race across
+    // two different concurrent admins, since there is no server-side atomic check (no
+    // Trading_Bot/server.js change was made for this) — documented as a known Slice 2 limitation.
+    async function submitEquityExit(postId) {
+        const pctEl = document.getElementById(`eq-exit-pct-${postId}`);
+        const priceEl = document.getElementById(`eq-exit-price-${postId}`);
+        const labelEl = document.getElementById(`eq-exit-label-${postId}`);
+        const btn = document.getElementById(`eq-exit-send-${postId}`);
+        const pct = parseFloat(pctEl.value);
+        const price = parseFloat(priceEl.value);
+        const label = (labelEl.value || '').trim().replace(/\]/g, '');
+        if (!(pct > 0 && pct <= 100)) { alert('Enter a valid exit percentage (1-100).'); return; }
+        if (!(price > 0)) { alert('Enter a valid, positive actual exit price.'); return; }
+        if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+        try {
+            const freshReplies = await sbFetch(`posts?is_deleted=eq.false&parent_id=eq.${postId}&order=sent_at.desc&limit=500`, { method: 'GET' });
+            const st = getEquityTradeState(freshReplies);
+            if (st.cumExit + pct > 100) { alert(`Cumulative exits cannot exceed 100%. ${st.cumExit}% already exited — enter at most ${100 - st.cumExit}%.`); return; } // BRD §6.5
+            const content = `[EQ_EXIT:${pct}:${price}:${label}]`;
+            await sbFetch('posts', {
+                method: 'POST',
+                body: JSON.stringify({ content, post_type: 'follow_up', audience: 'all', allow_sharing: false, is_deleted: false, parent_id: postId, sent_at: new Date().toISOString() })
+            });
+            closeEquityTradeDetail();
+            fetchEquityTradeAlerts();
+        } catch (e) {
+            console.error('Equity exit record failed:', e);
+            alert('Failed to save. Check connection.');
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = 'Record Exit →'; }
+        }
+    }
+
+    async function submitEquityCmpUpdate(postId) {
+        const priceEl = document.getElementById(`eq-cmp-price-${postId}`);
+        const price = parseFloat(priceEl.value);
+        if (!(price > 0)) { alert('Enter a valid, positive price.'); return; }
+        try {
+            await sbFetch('posts', {
+                method: 'POST',
+                body: JSON.stringify({ content: `[EQ_CMP:${price}]`, post_type: 'follow_up', audience: 'all', allow_sharing: false, is_deleted: false, parent_id: postId, sent_at: new Date().toISOString() })
+            });
+            closeEquityTradeDetail();
+            fetchEquityTradeAlerts();
+        } catch (e) {
+            console.error('Equity CMP update failed:', e);
+            alert('Failed to save. Check connection.');
+        }
+    }
+
+    // checkpoint step25_equitycash_slice3 (2026-12-28): helper shared by submitEquityCancel/
+    // submitEquityClose — BRD §6.6: remarks are mandatory when the selected reason is "Other",
+    // optional (Cancel) or always mandatory regardless of reason (Close — "Remarks are
+    // mandatory for Other" is Close's own wording, but Close's own BRD text has no stated
+    // remarks-optional case for non-Other reasons either; kept consistent with Cancel's
+    // documented rule: mandatory only for Other, optional otherwise, since BRD does not state a
+    // stricter rule for Close beyond the Other case).
+    function _eqReasonAndRemarks(postId, kind) {
+        const reasonEl = document.getElementById(`eq-${kind}-reason-${postId}`);
+        const remarksEl = document.getElementById(`eq-${kind}-remarks-${postId}`);
+        const reason = reasonEl.value;
+        const remarks = (remarksEl.value || '').trim().replace(/[:\]]/g, '');
+        if (reason === 'Other' && !remarks) { alert("Remarks are mandatory when the reason is 'Other'."); return null; }
+        return { reason, remarks };
+    }
+
+    // BRD §6.6: Cancel Trade — pre-entry only, exactly one reason from the fixed list, no price
+    // (never-triggered trades show no artificial P&L, consistent with getEquityPnl() already
+    // returning null without an Actual Entry).
+    async function submitEquityCancel(postId) {
+        const rr = _eqReasonAndRemarks(postId, 'cancel');
+        if (!rr) return;
+        const btn = document.getElementById(`eq-cancel-send-${postId}`);
+        if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+        try {
+            await sbFetch('posts', {
+                method: 'POST',
+                body: JSON.stringify({ content: `[EQ_CANCEL:${rr.reason.replace(/:/g, '')}:${rr.remarks}]`, post_type: 'follow_up', audience: 'all', allow_sharing: false, is_deleted: false, parent_id: postId, sent_at: new Date().toISOString() })
+            });
+            closeEquityTradeDetail();
+            fetchEquityTradeAlerts();
+        } catch (e) {
+            console.error('Equity cancel failed:', e);
+            alert('Failed to save. Check connection.');
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = 'Cancel Trade →'; }
+        }
+    }
+
+    // BRD §6.6: Close Trade — Active trades only, exactly one reason from the fixed list, and a
+    // final exit price (Codex Round 1/Slice 2 made EQ_CLOSE's price mandatory — see that
+    // report's finding 5 — this is where that price is actually supplied).
+    async function submitEquityClose(postId) {
+        const rr = _eqReasonAndRemarks(postId, 'close');
+        if (!rr) return;
+        const priceEl = document.getElementById(`eq-close-price-${postId}`);
+        const price = parseFloat(priceEl.value);
+        if (!(price > 0)) { alert('Enter a valid, positive final exit price.'); return; }
+        const btn = document.getElementById(`eq-close-send-${postId}`);
+        if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+        try {
+            await sbFetch('posts', {
+                method: 'POST',
+                body: JSON.stringify({ content: `[EQ_CLOSE:${price}:${rr.reason.replace(/:/g, '')}:${rr.remarks}]`, post_type: 'follow_up', audience: 'all', allow_sharing: false, is_deleted: false, parent_id: postId, sent_at: new Date().toISOString() })
+            });
+            closeEquityTradeDetail();
+            fetchEquityTradeAlerts();
+        } catch (e) {
+            console.error('Equity close failed:', e);
+            alert('Failed to save. Check connection.');
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = 'Close Trade →'; }
+        }
+    }
+
+    // BRD §6.2: "If a candle-based trade's target levels are crossed before entry triggers, mark
+    // the trade Not Traded/Skipped." No reason list specified for this action in the BRD (unlike
+    // Cancel/Close) — a single confirmation action, pre-entry only. The button itself is only
+    // shown for Candle-based trades with a target (see openEquityTradeDetail's notTradedEligible
+    // gate, Codex Round 1/Slice 3 finding) - this dialog has the admin explicitly attest to the
+    // specific BRD condition, since there is no live price feed to verify it automatically.
+    async function submitEquityNotTraded(postId) {
+        if (!confirm("Confirm: this trade's target level(s) were crossed BEFORE entry triggered (BRD §6.2). Mark Not Traded / Skipped? This cannot be undone from here.")) return;
+        try {
+            await sbFetch('posts', {
+                method: 'POST',
+                body: JSON.stringify({ content: '[EQ_NOTTRADED]', post_type: 'follow_up', audience: 'all', allow_sharing: false, is_deleted: false, parent_id: postId, sent_at: new Date().toISOString() })
+            });
+            closeEquityTradeDetail();
+            fetchEquityTradeAlerts();
+        } catch (e) {
+            console.error('Equity not-traded mark failed:', e);
+            alert('Failed to save. Check connection.');
+        }
+    }
+
+    // checkpoint step25_equitycash_step26 (2026-12-28): BRD §6.2 - Pending-only entry-field edit
+    // (entry condition, trigger price, candle timeframe, saved together as one marker). Same
+    // validation family as sendNewEquityAlert(): positive entry; the already-satisfied check
+    // (skipped for Candle-based, same reasoning as at creation — BRD §6.2 ties candle triggers
+    // to a completed candle close, not a raw CMP snapshot); and a consistency check against the
+    // trade's EXISTING SL, so an edit can never leave the trade's own SL on the wrong side of
+    // its (possibly revised) entry price.
+    async function submitEquityEditEntry(postId) {
+        const post = _eqPostCache[postId];
+        if (!post) return;
+        const f = extractEquityTradeFields(post.content);
+        const mode = document.getElementById(`eq-edit-mode-${postId}`).value;
+        const entry = parseFloat(document.getElementById(`eq-edit-entry-${postId}`).value);
+        const isCandle = mode === 'Candle-based';
+        const candleTf = isCandle ? document.getElementById(`eq-edit-candle-tf-${postId}`).value : '';
+        const cmp = parseFloat(document.getElementById(`eq-edit-cmp-${postId}`).value);
+
+        if (!(entry > 0)) { alert('Enter a valid, positive trigger price.'); return; }
+        if (!isCandle) {
+            if (!(cmp > 0)) { alert('Enter the current market price, to validate the entry condition is not already satisfied.'); return; }
+            if ((mode === 'Above' || mode === 'Crosses Above') && cmp >= entry) { alert(`Entry condition already satisfied: CMP ₹${cmp} is already at/above the entry ₹${entry}.`); return; }
+            if ((mode === 'Below' || mode === 'Crosses Below') && cmp <= entry) { alert(`Entry condition already satisfied: CMP ₹${cmp} is already at/below the entry ₹${entry}.`); return; }
+        }
+
+        const btn = document.getElementById(`eq-edit-entry-send-${postId}`);
+        if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+        try {
+            // Codex Round 1 (Step 26) finding 4, and Round 2 finding 1: the detail view's cached
+            // replies could be stale by the time Save is pressed - if the trade triggered in the
+            // meantime, BRD §6.2 says entry fields are no longer editable; if its SL was revised
+            // in the meantime, the SL-direction check must run against that NEW value, not the
+            // one cached when the form opened (Round 1's fix re-fetched for the Pending check but
+            // still validated SL direction against the stale cache - fixed here by moving that
+            // check to use the freshly-fetched state too). Re-fetches fresh replies and re-checks
+            // both immediately before posting, the same stale-cache mitigation already applied to
+            // submitEquityExit() in Slice 2.
+            const freshReplies = await sbFetch(`posts?is_deleted=eq.false&parent_id=eq.${postId}&order=sent_at.desc&limit=500`, { method: 'GET' });
+            const freshState = getEquityTradeState(freshReplies);
+            if (freshState.state !== 'Pending') { alert('This trade is no longer Pending — entry fields can no longer be edited (BRD §6.2).'); return; }
+            const currentSL = freshState.currentSL != null ? freshState.currentSL : f.sl;
+            if (currentSL != null) {
+                if (f.action === 'BUY' && !(currentSL < entry)) { alert(`This trade's existing Stop Loss (₹${currentSL}) must stay below the entry price for a BUY. Revise the SL first, or choose a different entry price.`); return; }
+                if (f.action === 'SELL' && !(currentSL > entry)) { alert(`This trade's existing Stop Loss (₹${currentSL}) must stay above the entry price for a SELL. Revise the SL first, or choose a different entry price.`); return; }
+            }
+            await sbFetch('posts', {
+                method: 'POST',
+                body: JSON.stringify({ content: `[EQ_EDIT_ENTRY:${mode}:${entry}:${candleTf}]`, post_type: 'follow_up', audience: 'all', allow_sharing: false, is_deleted: false, parent_id: postId, sent_at: new Date().toISOString() })
+            });
+            closeEquityTradeDetail();
+            fetchEquityTradeAlerts();
+        } catch (e) {
+            console.error('Equity entry edit failed:', e);
+            alert('Failed to save. Check connection.');
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = 'Save Changes →'; }
+        }
+    }
+
+    // checkpoint step25_equitycash_step26 (2026-12-28): BRD §6.3 - "Current SL may be changed
+    // manually by Admin... Every Current SL change requires explicit Save and records old/new
+    // values." Available on Pending or Active trades (design track's A3 spec). Validated against
+    // whichever entry price currently applies (Actual Entry once triggered, else the resolved
+    // Pending entry price) so a revision can't flip the trade's own BUY/SELL SL-direction
+    // invariant.
+    async function submitEquitySlRevision(postId) {
+        const post = _eqPostCache[postId];
+        if (!post) return;
+        const replies = _eqReplyCache[postId] || [];
+        const f = extractEquityTradeFields(post.content);
+        const st = getEquityTradeState(replies);
+        const newSL = parseFloat(document.getElementById(`eq-sl-new-${postId}`).value);
+        if (!(newSL > 0)) { alert('Enter a valid, positive Stop Loss.'); return; }
+        const cef = getEquityCurrentEntryFields(f, st);
+        const refEntry = st.actualEntry != null ? st.actualEntry : cef.entry;
+        // Codex Round 1 (Step 26) finding 5: a null refEntry silently skipped the direction
+        // check entirely, letting any positive SL through unchecked. Blocked instead — there is
+        // no case where a real trade should have no resolvable entry price at all.
+        if (refEntry == null) { alert('Cannot validate: no entry price could be resolved for this trade.'); return; }
+        if (f.action === 'BUY' && !(newSL < refEntry)) { alert('For a BUY, Stop Loss must be below the entry price.'); return; }
+        if (f.action === 'SELL' && !(newSL > refEntry)) { alert('For a SELL, Stop Loss must be above the entry price.'); return; }
+        const btn = document.getElementById(`eq-sl-send-${postId}`);
+        if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+        try {
+            await sbFetch('posts', {
+                method: 'POST',
+                body: JSON.stringify({ content: `[EQ_SL:${newSL}]`, post_type: 'follow_up', audience: 'all', allow_sharing: false, is_deleted: false, parent_id: postId, sent_at: new Date().toISOString() })
+            });
+            closeEquityTradeDetail();
+            fetchEquityTradeAlerts();
+        } catch (e) {
+            console.error('Equity SL revision failed:', e);
+            alert('Failed to save. Check connection.');
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = 'Save SL →'; }
+        }
+    }
+
+    // checkpoint step25_equitycash_step26 (2026-12-28): BRD §6.4 - "Admin can set or change
+    // holding type between Intraday and Overnight while the trade is active" (and, per the
+    // design track's A3 spec, while Pending too). A simple toggle, not a form - the button's own
+    // label already shows which value it will switch TO (see openEquityTradeDetail).
+    async function submitEquityHoldingToggle(postId) {
+        const post = _eqPostCache[postId];
+        if (!post) return;
+        const replies = _eqReplyCache[postId] || [];
+        const f = extractEquityTradeFields(post.content);
+        const st = getEquityTradeState(replies);
+        // Codex Round 1 (Step 26) finding 3: BRD §6.4 restricts holding-type changes to "while
+        // the trade is active" — guarded here too, not just by the button's own visibility, in
+        // case this is ever called with a stale Pending-trade reference.
+        if (st.state !== 'Active') { alert('Holding type can only be changed while the trade is Active.'); return; }
+        const current = st.holding || f.holding || 'Overnight';
+        const next = current === 'Overnight' ? 'Intraday' : 'Overnight';
+        if (!confirm(`Switch holding type to ${next}?`)) return;
+        try {
+            await sbFetch('posts', {
+                method: 'POST',
+                body: JSON.stringify({ content: `[EQ_HOLDTYPE:${next}]`, post_type: 'follow_up', audience: 'all', allow_sharing: false, is_deleted: false, parent_id: postId, sent_at: new Date().toISOString() })
+            });
+            closeEquityTradeDetail();
+            fetchEquityTradeAlerts();
+        } catch (e) {
+            console.error('Equity holding toggle failed:', e);
+            alert('Failed to save. Check connection.');
+        }
+    }
+
+    // ── EQUITY/CASH ACTIVITY TIMELINE — M3 (Step 25 Slice 3) ─────────────────
+    // checkpoint step25_equitycash_slice3 (2026-12-28): per the design track's M3 spec — "only
+    // meaningful business events are shown... CMP polling, API failures, and other internal
+    // technical events are never included, and Admin manual-exit initiation is never disclosed."
+    // [EQ_CMP:...] (display-only CMP refresh) is deliberately excluded here, same rule BRD §6.5
+    // already applies to exits (never disclosing Admin's involvement) — this timeline shows WHAT
+    // happened, never WHO recorded it.
+    function getEquityTimeline(post, f, replies) {
+        const events = [{ label: 'Trade Published', detail: `${f.action || ''} ${sanitizeHtml(f.stock || '')} · ${sanitizeHtml(f.entryMode || '')} ₹${f.entry ?? '—'}`, time: post.sent_at || post.created_at }];
+        // checkpoint step25_equitycash_step26 (2026-12-28): tracks the running "current" entry
+        // fields as the loop progresses (oldest-first) so each edit event can show its own old→
+        // new values — BRD §6.2's "old/new audit records" requirement (now including candle
+        // timeframe, Codex Round 1/Step 26 finding 2 — it was omitted from the audit detail).
+        // hasTriggered mirrors getEquityTradeState()'s own Pending-only guard exactly (Codex
+        // Round 1/Step 26 finding 4): without it, a stray edit_entry event that arrives after a
+        // trigger — which the state function already correctly ignores — would still show here
+        // as if it had taken effect, which it did not.
+        let runningMode = f.entryMode, runningEntry = f.entry, runningCandleTf = f.candleTimeframe, hasTriggered = false;
+        [...(replies || [])].reverse().forEach(r => {
+            const p = parseEquityFollowUp(r.content || '');
+            const time = r.sent_at || r.created_at;
+            if (p.type === 'triggered') { events.push({ label: 'Entry Triggered', detail: `at ₹${p.price}`, time }); hasTriggered = true; }
+            else if (p.type === 'sl_revised') events.push({ label: 'Stop Loss Revised', detail: `to ₹${p.price}`, time });
+            else if (p.type === 'exit') events.push({ label: 'Exit Recorded', detail: `${p.exitPct}% at ₹${p.price}${p.exitLabel ? ' — ' + sanitizeHtml(p.exitLabel) : ''}`, time });
+            else if (p.type === 'holdtype') events.push({ label: 'Holding Type Changed', detail: `to ${sanitizeHtml(p.holding)}`, time });
+            else if (p.type === 'cancelled') events.push({ label: 'Trade Cancelled', detail: sanitizeHtml(p.reasonCode || ''), time });
+            else if (p.type === 'closed') events.push({ label: 'Trade Closed', detail: `${sanitizeHtml(p.reasonCode || '')} · final ₹${p.price}`, time });
+            else if (p.type === 'not_traded') events.push({ label: 'Marked Not Traded / Skipped', detail: '', time });
+            else if (p.type === 'edit_entry' && !hasTriggered) {
+                const tfChanged = p.candleTimeframe !== runningCandleTf;
+                events.push({ label: 'Entry Details Revised', detail: `${sanitizeHtml(runningMode || '—')} ₹${runningEntry ?? '—'}${tfChanged ? ' (' + sanitizeHtml(runningCandleTf || 'no timeframe') + ')' : ''} → ${sanitizeHtml(p.entryMode || '—')} ₹${p.price}${tfChanged ? ' (' + sanitizeHtml(p.candleTimeframe || 'no timeframe') + ')' : ''}`, time });
+                runningMode = p.entryMode; runningEntry = p.price; runningCandleTf = p.candleTimeframe;
+            }
+            // cmp_update intentionally excluded — display-only, not a business event
+        });
+        return events;
+    }
+
+    function openEquityTimeline(postId) {
+        const post = _eqPostCache[postId];
+        if (!post) return;
+        const replies = _eqReplyCache[postId] || [];
+        const f = extractEquityTradeFields(post.content);
+        const events = getEquityTimeline(post, f, replies);
+        let html = `<div style="font-weight:700;font-size:1rem;margin-bottom:12px;">🕐 Trade Timeline — ${sanitizeHtml(f.stock || '')}</div>`;
+        html += '<div style="border-left:2px dotted var(--border);padding-left:14px;margin-left:4px;">';
+        events.forEach(ev => {
+            html += `<div style="margin-bottom:14px;position:relative;">
+                <div style="position:absolute;left:-19px;top:3px;width:8px;height:8px;border-radius:50%;background:var(--primary);"></div>
+                <div style="font-size:0.7rem;color:var(--text-muted);">${formatPostTime(ev.time)}</div>
+                <div style="font-weight:700;font-size:0.85rem;">${ev.label}</div>
+                ${ev.detail ? `<div style="font-size:0.8rem;color:var(--text-main);">${ev.detail}</div>` : ''}
+            </div>`;
+        });
+        html += '</div>';
+        html += `<div style="text-align:center;margin-top:10px;"><button onclick="openEquityTradeDetail('${postId}')" style="background:none;border:none;color:var(--primary);font-size:0.82rem;font-weight:700;cursor:pointer;font-family:inherit;">← Back to Trade Details</button></div>`;
+        document.getElementById('eq-detail-content').innerHTML = html;
+        document.getElementById('eqDetailModal').style.display = 'flex';
+    }
+
     // ── TRADE ALERT TAB (Supabase posts) ─────────────────────────────────────
     async function fetchTradeAlerts() {
         const container = document.getElementById('trade-alert-container');
@@ -4238,12 +5422,53 @@
             // T2S-PROD-20260715-005: hide cug_test posts from everyone except CUG mobile and admin
             const _isCugMember = isAdmin || localStorage.getItem('t2s_uat_mobile') === '8888888888';
             if (!_isCugMember) tradeParents.splice(0, tradeParents.length, ...tradeParents.filter(p => p.audience !== 'cug_test'));
+            // checkpoint step25_equitycash (2026-12-28): Equity/Cash trades share post_type=
+            // 'trade_alert' with Options (no new DB value, see the Step 25 scoping note) — they
+            // must never reach the Options-only parsing/rendering below, or they'd show as
+            // malformed Options cards (missing instrument/strike/optType). Excluded here, at the
+            // same point cug_test posts already are, by the one shared discriminator
+            // isEquityTradePost() the new Equity/Cash pipeline also uses to INCLUDE them.
+            tradeParents.splice(0, tradeParents.length, ...tradeParents.filter(p => !isEquityTradePost(p.content)));
             // checkpoint uat_phase5_door2 (2026-11-24) — new-trade-alert popup detection.
             _detectNewParentPosts(tradeParents, _seenTradeIds, _myTradeGen);
             const replyMap = {};
             allFollowUps.forEach(r => {
                 if (!replyMap[r.parent_id]) replyMap[r.parent_id] = [];
                 replyMap[r.parent_id].push(r);
+            });
+            // checkpoint tv05_cmp_correction (2026-12-28): applies the NEWEST
+            // [CMPCORRECT:...] marker per trade BEFORE rendering, so the same render pass below
+            // (buildTradeAlertCard -> getTradeState / isTradeFullyClosed) evaluates entry and
+            // SL against the corrected price immediately. See the design doc for the full
+            // rationale (Option and Equity-cash module/UAT/03_Implementation/
+            // Trade2Spend_TV05_Manual_CMP_Correction_Design.md).
+            // Fix (Codex implementation review, Round 1, 2 MAJOR findings):
+            // (1) replies are newest-first (sent_at.desc) — the old loop walked every
+            // correction and let whichever it saw LAST win, which was actually the OLDEST one.
+            // Now only the single newest correction reply (first match in the newest-first
+            // array) is ever considered. (2) the old code marked a reply "applied" before
+            // confirming _lastOptionLTPs was non-null, so a correction arriving before the
+            // first market tick was permanently lost, never retried. Now a reply is only added
+            // to _cmpCorrectionAppliedIds once it is either successfully injected or validly
+            // skipped as zero — never when injection was merely deferred.
+            tradeParents.forEach(p => {
+                const _reps = replyMap[p.id] || [];
+                let _newestCC = null, _newestCCReply = null;
+                for (const _r of _reps) {
+                    const _cc = parseFollowUpContent(_r.content || '').cmpCorrection;
+                    if (_cc) { _newestCC = _cc; _newestCCReply = _r; break; } // first match in newest-first order = the newest correction
+                }
+                if (!_newestCCReply || _cmpCorrectionAppliedIds.has(_newestCCReply.id)) return;
+                if (_newestCC.new <= 0) { // §4.5 of the design doc: zero is recorded, never live-injected — the existing SL-breach check already requires _ltp>0, unmodified. A valid, permanent no-op — safe to mark applied now.
+                    _cmpCorrectionAppliedIds.add(_newestCCReply.id);
+                    return;
+                }
+                if (!_lastOptionLTPs) return; // not yet initialised (e.g. before the first market tick) — do NOT mark applied; retry on the next poll
+                const _f = extractTradeAlertFields(p.content || '');
+                if (!_f.instrument || !_f.strike || !_f.optType) return; // Codex Round 2: the trade's own content didn't parse — do NOT mark applied here either, so the rule "only mark applied after a successful injection or a valid zero no-op" holds without exception
+                const _key = `${_f.instrument}-${_f.strike}-${_f.optType}`;
+                _lastOptionLTPs[_key] = _newestCC.new; // mutate the single key only — never reassign _lastOptionLTPs wholesale (would drop every other trade's live price)
+                _cmpCorrectionAppliedIds.add(_newestCCReply.id);
             });
             container.dataset.loaded = '1';
             renderTradeAlerts(tradeParents, replyMap, memberTier, isAdmin);
@@ -4492,10 +5717,13 @@
             const _slS1Label = (showSL1 && _slS1Display) ? slLabelFor(_slS1Display) : 'SL';
             const _buyPill1 = `<span style="background:${fields.action==='SELL'?'#fee2e2':'#dcfce7'};color:${fields.action==='SELL'?'#b91c1c':'#15803d'};padding:3px 8px;border-radius:6px;font-size:0.7rem;font-weight:700;">${fields.action==='SELL'?'📉 SELLING':'📈 BUYING'}</span>`;
             const _plBadge1 = _trState==='triggered'&&showCmp1?`<span style="font-size:0.7rem;display:none;" ${computePlBadgeAttrs(fields,pubReplies_s1,liveCmpKey)}></span>`:'';
+            // checkpoint tv09_hold_cancel (2026-12-28): Section 1's OVERNIGHT badge — same helper/state as Section 3's, closes the Codex-noted Section 1/2 gap.
+            const _overnightBadge1 = (_trState==='triggered' && isHoldingOvernight(pubReplies_s1))
+                ? `<span style="background:#ede9fe;color:#5b21b6;padding:3px 8px;border-radius:6px;font-size:0.68rem;font-weight:700;">🌙 OVERNIGHT</span>` : '';
             const _s1Header = post._uatLabel === 'D1'
                 ? `<div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px dashed var(--border);padding:6px 12px 8px;">
                     <span class="update-time" style="font-size:0.72rem;color:var(--text-muted);">${dateTimeStr}</span>
-                    <div style="display:flex;align-items:center;gap:5px;">${_buyPill1}${_plBadge1}</div>
+                    <div style="display:flex;align-items:center;gap:5px;">${_buyPill1}${_overnightBadge1}${_plBadge1}</div>
                 </div>`
                 : `<div class="trade-header" style="border-bottom:1px dashed var(--border);padding:6px 12px 8px;">
                     <div class="trade-title-box">
@@ -4507,7 +5735,7 @@
                     </div>
                     <div style="display:flex;flex-direction:column;align-items:flex-end;gap:3px;">
                         <span class="update-time">${dateTimeStr}</span>
-                        <div style="display:flex;align-items:center;gap:5px;">${_buyPill1}${_plBadge1}</div>
+                        <div style="display:flex;align-items:center;gap:5px;">${_buyPill1}${_overnightBadge1}${_plBadge1}</div>
                     </div>
                 </div>`;
             return `<div class="update-card" id="ucard-${post.id}" data-trade-key="${tradeKey}">
@@ -4517,7 +5745,7 @@
                     <div class="metric-col"><span class="metric-label">${_slS1Label}</span><span class="metric-value" style="font-size:0.82rem;">${_slS1Html}</span></div>
                     <div class="metric-col" style="text-align:right;"><span class="metric-label">CMP</span><span class="metric-value" style="font-size:0.82rem;"${showCmp1&&liveCmpKey?` data-live-cmp="${liveCmpKey}"`:``}>${showCmp1?(latestCmp1?`₹${latestCmp1}`:'🔓'):lockBtn}</span></div>
                 </div>
-                ${showCmp1&&liveCmpKey?(fields.action==='SELL'?`<div style="padding:0 12px 8px;display:flex;align-items:center;gap:8px;"><span style="font-size:0.67rem;color:var(--text-muted);font-weight:600;text-transform:uppercase;letter-spacing:0.04em;">Session Low</span><span style="font-size:0.8rem;font-weight:700;color:#16a34a;" data-live-low="${post.id}" data-live-low-key="${liveCmpKey}" data-entry="${fields.entry||''}">—</span></div>`:`<div style="padding:0 12px 8px;display:flex;align-items:center;gap:8px;"><span style="font-size:0.67rem;color:var(--text-muted);font-weight:600;text-transform:uppercase;letter-spacing:0.04em;">Session High</span><span style="font-size:0.8rem;font-weight:700;color:#16a34a;" data-live-high="${liveCmpKey}" data-post-id="${post.id}" data-entry="${fields.entry||''}">—</span></div>`):''}
+                ${showCmp1&&liveCmpKey?(fields.action==='SELL'?`<div style="padding:0 12px 8px;display:flex;align-items:center;gap:8px;"><span style="font-size:0.67rem;color:var(--text-muted);font-weight:600;text-transform:uppercase;letter-spacing:0.04em;">Session Low</span><span style="font-size:0.8rem;font-weight:700;color:#16a34a;" data-live-low="${post.id}" data-live-low-key="${liveCmpKey}" data-entry="${fields.entry||''}">—</span></div>${_mpBadgePlaceholder(post.id,true,fields.entry,fields.instrument)}`:`<div style="padding:0 12px 8px;display:flex;align-items:center;gap:8px;"><span style="font-size:0.67rem;color:var(--text-muted);font-weight:600;text-transform:uppercase;letter-spacing:0.04em;">Session High</span><span style="font-size:0.8rem;font-weight:700;color:#16a34a;" data-live-high="${liveCmpKey}" data-post-id="${post.id}" data-entry="${fields.entry||''}">—</span></div>${_mpBadgePlaceholder(post.id,false,fields.entry,fields.instrument)}`):''}
                 ${why ? `<div class="why-locked" onclick="showPopup()"><span>📝</span><span class="why-locked-text">Why I took this trade — Premium only 🔒</span></div>` : ''}
                 ${s1RepliesHtml}
                 <div class="trigger-banner" style="justify-content:space-between;">${_statePill}<div style="display:flex;align-items:center;gap:2px;">${mkLikeBtn(post.id)}${_s1ShareBtn}</div></div>
@@ -4626,6 +5854,7 @@
                 if (/^\[HIGH:[\d.]+\]$/.test(r.content||'')) return false;
                 if (/^\[LOW:[\d.]+\]$/.test(r.content||'')) return false;
                 if (/^\[CLOSEPRICE:[\d.]+\]$/.test(r.content||'')) return false;
+                if (/^\[CMPCORRECT:[^\]]*\]$/.test(r.content||'')) return false; // checkpoint tv05_cmp_correction (2026-12-28)
                 if (r.audience==='paid_only') return false;
                 if (_STATUS_ONLY_RE.test((r.content||'').trim())) return false;
                 return true;
@@ -4664,6 +5893,7 @@
                         <span class="update-time">${dateTimeStr}</span>
                         <div style="display:flex;align-items:center;gap:5px;">
                             <span style="background:${fields.action==='SELL'?'#fee2e2':'#dcfce7'};color:${fields.action==='SELL'?'#b91c1c':'#15803d'};padding:3px 8px;border-radius:6px;font-size:0.7rem;font-weight:700;">${fields.action==='SELL'?'📉 SELLING':'📈 BUYING'}</span>
+                            ${tradeState==='triggered'&&isHoldingOvernight(postReplies)?`<span style="background:#ede9fe;color:#5b21b6;padding:3px 8px;border-radius:6px;font-size:0.68rem;font-weight:700;">🌙 OVERNIGHT</span>`:''}
                             ${tradeState==='triggered'&&showCmp&&liveCmpKey?`<span style="font-size:0.7rem;display:none;" ${computePlBadgeAttrs(fields,postReplies,liveCmpKey)}></span>`:''}
                         </div>
                     </div>
@@ -4673,7 +5903,7 @@
                     <div class="metric-col"><span class="metric-label">${slLabel2}</span><span class="metric-value" style="font-size:0.78rem;">${slDisplay2}</span></div>
                     <div class="metric-col" style="text-align:right;"><span class="metric-label">CMP</span><span class="metric-value" style="font-size:0.82rem;"${showCmp&&liveCmpKey?` data-live-cmp="${liveCmpKey}"`:``}>${showCmp?(latestCmp?`₹${latestCmp}`:'🔓'):lockBtn}</span></div>
                 </div>
-                ${showCmp&&liveCmpKey?`<div style="padding:0 12px 8px;display:flex;align-items:center;gap:8px;"><span style="font-size:0.67rem;color:var(--text-muted);font-weight:600;text-transform:uppercase;letter-spacing:0.04em;">${fields.action==='SELL'?'Session Low':'Session High'}</span><span style="font-size:0.8rem;font-weight:700;color:#16a34a;" ${fields.action==='SELL'?`data-live-low="${post.id}" data-live-low-key="${liveCmpKey}"`:`data-live-high="${liveCmpKey}" data-post-id="${post.id}"`} data-entry="${fields.action==='SELL'?(_initialLow2||''):(_initialHigh2||'')}">${fields.action==='SELL'?(_initialLow2?`₹${_initialLow2}`:'—'):(_initialHigh2?`₹${_initialHigh2}`:'—')}</span></div>`:''}
+                ${showCmp&&liveCmpKey?`<div style="padding:0 12px 8px;display:flex;align-items:center;gap:8px;"><span style="font-size:0.67rem;color:var(--text-muted);font-weight:600;text-transform:uppercase;letter-spacing:0.04em;">${fields.action==='SELL'?'Session Low':'Session High'}</span><span style="font-size:0.8rem;font-weight:700;color:#16a34a;" ${fields.action==='SELL'?`data-live-low="${post.id}" data-live-low-key="${liveCmpKey}"`:`data-live-high="${liveCmpKey}" data-post-id="${post.id}"`} data-entry="${fields.action==='SELL'?(_initialLow2||''):(_initialHigh2||'')}">${fields.action==='SELL'?(_initialLow2?`₹${_initialLow2}`:'—'):(_initialHigh2?`₹${_initialHigh2}`:'—')}</span></div>${_mpBadgePlaceholder(post.id,fields.action==='SELL',fields.entry,fields.instrument)}`:''}
                 ${why ? `<div class="why-locked" onclick="showPopup()"><span>📝</span><span class="why-locked-text">Why I took this trade — Premium only 🔒</span></div>` : ''}
                 ${freeRepliesHtml2}${stateBanner2}
             </div>`;
@@ -4710,7 +5940,11 @@
             const maxPrice25 = mp25 ? mp25.max : null;
             // Exit price: weighted average across all partial exits (e.g. 50%@180 + 50%@158 = avg 169)
             const _closePrice25 = extractClosePriceFromReplies(postReplies);
-            const _slResolved25 = getLastSLNumeric(postReplies) || (getCurrentSL(postReplies) === 'Cost (No Loss)' && fields.entry && fields.entry < 5000 ? fields.entry : null);
+            // checkpoint tv07_sl_fallback (2026-12-28): added fields.sl fallback — see the
+            // identical comment at _slResolvedPerf in fetchPerformance for the full rationale
+            // (TV-07 Decision Record + SL/CMP clarification; guarded <5000). Rollback: remove
+            // the `|| (fields.sl && fields.sl < 5000 ? fields.sl : null)` clause.
+            const _slResolved25 = getLastSLNumeric(postReplies) || (getCurrentSL(postReplies) === 'Cost (No Loss)' && fields.entry && fields.entry < 5000 ? fields.entry : null) || (fields.sl && fields.sl < 5000 ? fields.sl : null);
             const _isSlBreachClosed25 = _sblAutoClosedPostIds.has(post.id); // Path A: SL-breach-closed → ignore VM close price
             const exitPrice25 = getWeightedExitPrice(postReplies, { sl: _slResolved25, closePrice: _isSlBreachClosed25 ? null : _closePrice25, isSell: fields.action === 'SELL' });
             // Use exit price if available, else max seen; label changes accordingly
@@ -4739,7 +5973,7 @@
             }
             // follow-ups visible to free members on closed trades
             let _cf25Html = '';
-            const _cf25Vis = postReplies.filter(r => !(r.content||'').includes('[T2S_UNLOCK]') && !/^\[HIGH:[\d.]+\]$/.test(r.content||'') && !/^\[LOW:[\d.]+\]$/.test(r.content||'') && !/^\[CLOSEPRICE:[\d.]+\]$/.test(r.content||'') && r.audience !== 'paid_only');
+            const _cf25Vis = postReplies.filter(r => !(r.content||'').includes('[T2S_UNLOCK]') && !/^\[HIGH:[\d.]+\]$/.test(r.content||'') && !/^\[LOW:[\d.]+\]$/.test(r.content||'') && !/^\[CLOSEPRICE:[\d.]+\]$/.test(r.content||'') && !/^\[CMPCORRECT:[^\]]*\]$/.test(r.content||'') && r.audience !== 'paid_only');
             if (_cf25Vis.length > 0) {
                 const _cf25id = `cf25-replies-${post.id}`, _cf25n = _cf25Vis.length;
                 _cf25Html = `<button class="replies-toggle" id="btn-${_cf25id}" data-count="${_cf25n}" onclick="toggleReplies('${_cf25id}')">↳ ${_cf25n} update${_cf25n>1?'s':''} — tap to view</button><div class="thread-replies" id="${_cf25id}" style="display:none;">`;
@@ -4754,36 +5988,47 @@
             const _barStyle25 = _loss25 ? 'background:#fee2e2;border-top:1px solid #fca5a5;' : '';
             const _badgeStyle25 = _loss25 ? 'background:#fee2e2;color:#dc2626;' : '';
             const _barLabel25 = _loss25 ? '🔴 Loss' : (maxPnlPts25 !== null ? '🟢 Profit' : '✅ Closed Trade');
-            // Max possible: shown when overall trade is in PROFIT (not when overall loss)
-            // BUY trades → session HIGH ([HIGH:XXX]); SELL trades → session LOW ([LOW:XXX])
-            let _maxPoss25 = null, _maxPossLabel25 = '';
-            if (!_loss25) {
-                if (fields.action === 'SELL') {
-                    // SELL: max possible = how much the option dropped from entry (profit when premium falls)
-                    const _optLow25 = extractLowFromReplies(postReplies);
-                    if (_optLow25 != null && fields.entry && _optLow25 < fields.entry) {
-                        const _lowPts25 = Math.round(fields.entry - _optLow25);
-                        _maxPoss25 = _lowPts25;
-                        _maxPossLabel25 = `<div style="font-size:0.7rem;font-weight:700;color:#d97706;">📈 Max possible +${_maxPoss25} pts <span style="color:var(--text-muted);font-weight:500;">(Low ₹${_optLow25})</span></div>`;
+            // checkpoint tv08_max_profit_fix (2026-12-28): approved TV-08 rule (BRD v1.3.1 §24.8)
+            // — Max Profit (If Held) must track for BOTH profit and loss closures (highest CMP
+            // seen for BUY, lowest for SELL), continuing to 3:25pm for a profitable closure but
+            // FROZEN at closure for a loss closure (never suppressed outright), and must display
+            // both the ₹ amount per lot and the % alongside the pts figure. Previously this whole
+            // block was gated `!_loss25`, so loss-making trades showed nothing at all, and the
+            // label never showed ₹/%. Loss case reuses the already-tracked frozen session extreme
+            // (_sessionOptionHighs/_sessionOptionLows, the same live-tracking values Section 3's
+            // loss display already relied on) — no new tracking mechanism introduced. Profit case
+            // is unchanged (VM [HIGH:XXX]/[LOW:XXX] marker first, text-scan fallback second).
+            // Rollback: restore the single profit-only `if (!_loss25) {...}` block with the bare
+            // "+N pts (High/Low ₹X)" label and no ₹/% amount.
+            let _maxPoss25 = null, _maxPossRef25 = null, _maxPossLabel25 = '';
+            if (fields.entry) {
+                if (!_loss25) {
+                    if (fields.action === 'SELL') {
+                        const _optLow25 = extractLowFromReplies(postReplies);
+                        if (_optLow25 != null && _optLow25 < fields.entry) { _maxPoss25 = Math.round(fields.entry - _optLow25); _maxPossRef25 = _optLow25; }
+                        else { const _cm25 = calculateMinPrice(fields.entry, postReplies); if (_cm25 && _cm25.min < fields.entry) { _maxPoss25 = Math.round(fields.entry - _cm25.min); _maxPossRef25 = _cm25.min; } }
+                    } else {
+                        const _optHigh25 = extractHighFromReplies(postReplies);
+                        if (_optHigh25 != null && _optHigh25 > fields.entry) { _maxPoss25 = Math.round(_optHigh25 - fields.entry); _maxPossRef25 = _optHigh25; }
+                        else { const _cm25 = calculateMaxProfit(fields.entry, postReplies); if (_cm25 && _cm25.max > fields.entry) { _maxPoss25 = Math.round(_cm25.pts); _maxPossRef25 = _cm25.max; } }
                     }
                 } else {
-                    // BUY: max possible = how much the option rose above entry (profit when premium rises)
-                    const _optHigh25 = extractHighFromReplies(postReplies);
-                    if (_optHigh25 != null && fields.entry && _optHigh25 > fields.entry) {
-                        const _highPts25 = Math.round(_optHigh25 - fields.entry);
-                        _maxPoss25 = _highPts25;
-                        _maxPossLabel25 = `<div style="font-size:0.7rem;font-weight:700;color:#d97706;">📈 Max possible +${_maxPoss25} pts <span style="color:var(--text-muted);font-weight:500;">(High ₹${_optHigh25})</span></div>`;
+                    const _tracked25 = fields.action === 'SELL' ? _sessionOptionLows[post.id] : _sessionOptionHighs[post.id];
+                    const _trackedValid25 = _tracked25 != null && (fields.action === 'SELL' ? _tracked25 < fields.entry : _tracked25 > fields.entry);
+                    if (_trackedValid25) { _maxPossRef25 = _tracked25; _maxPoss25 = Math.round(fields.action === 'SELL' ? fields.entry - _tracked25 : _tracked25 - fields.entry); }
+                    else {
+                        const _lmp25 = fields.action === 'SELL' ? calculateMinPrice(fields.entry, postReplies) : calculateMaxProfit(fields.entry, postReplies);
+                        if (_lmp25) {
+                            const _v25 = fields.action === 'SELL' ? _lmp25.min : _lmp25.max;
+                            if (fields.action === 'SELL' ? _v25 < fields.entry : _v25 > fields.entry) { _maxPossRef25 = _v25; _maxPoss25 = Math.round(fields.action === 'SELL' ? fields.entry - _v25 : _v25 - fields.entry); }
+                        }
                     }
                 }
             }
-            if (_maxPoss25 === null && !_loss25 && fields.entry) {
-                if (fields.action === 'SELL') {
-                    const _cm25 = calculateMinPrice(fields.entry, postReplies);
-                    if (_cm25 && _cm25.min < fields.entry) { _maxPoss25 = Math.round(fields.entry - _cm25.min); _maxPossLabel25 = `<div style="font-size:0.7rem;font-weight:700;color:#d97706;">📈 Max possible +${_maxPoss25} pts <span style="color:var(--text-muted);font-weight:500;">(Low ₹${_cm25.min})</span></div>`; }
-                } else {
-                    const _cm25 = calculateMaxProfit(fields.entry, postReplies);
-                    if (_cm25 && _cm25.max > fields.entry) { _maxPoss25 = Math.round(_cm25.pts); _maxPossLabel25 = `<div style="font-size:0.7rem;font-weight:700;color:#d97706;">📈 Max possible +${_maxPoss25} pts <span style="color:var(--text-muted);font-weight:500;">(High ₹${_cm25.max})</span></div>`; }
-                }
+            if (_maxPoss25 !== null) {
+                const _maxPossRs25 = Math.round(_maxPoss25 * lotSize25);
+                const _maxPossPct25 = Math.round((_maxPoss25 / fields.entry) * 1000) / 10;
+                _maxPossLabel25 = `<div style="font-size:0.7rem;font-weight:700;color:#d97706;">📈 Max Profit (If Held) +${_maxPoss25} pts · ₹${_maxPossRs25.toLocaleString()} (+${_maxPossPct25}%) <span style="color:var(--text-muted);font-weight:500;">(${fields.action==='SELL'?'Low':'High'} ₹${_maxPossRef25})</span></div>`;
             }
             const _exitLegs25 = getExitLegs(postReplies, { closePrice: _isSlBreachClosed25 ? null : _closePrice25, sl: _slResolved25, isSell: fields.action === 'SELL' });
             const _exitLabel25 = _exitLegs25.length > 1 ? 'Effective Exit' : (exitPrice25 ? 'Exit' : 'Max (Post Trigger)');
@@ -4837,15 +6082,20 @@
         if (!latestCmp&&!isClosed) { const _rf3=parseFollowUpContent(post.content||''); if(_rf3.cmp&&_rf3.cmp<10000) latestCmp=_rf3.cmp; }
         const _closePrice3 = extractClosePriceFromReplies(postReplies);
         // Resolve 'cost' SL (= entry price, no-loss level) to numeric for exit price calculation
-        const _slResolved3 = getLastSLNumeric(postReplies) || (getCurrentSL(postReplies) === 'Cost (No Loss)' && fields.entry && fields.entry < 5000 ? fields.entry : null);
+        // checkpoint tv07_sl_fallback (2026-12-28): added fields.sl fallback — see the identical
+        // comment at _slResolvedPerf in fetchPerformance for the full rationale (TV-07 Decision
+        // Record + SL/CMP clarification; guarded <5000). Rollback: remove the
+        // `|| (fields.sl && fields.sl < 5000 ? fields.sl : null)` clause.
+        const _slResolved3 = getLastSLNumeric(postReplies) || (getCurrentSL(postReplies) === 'Cost (No Loss)' && fields.entry && fields.entry < 5000 ? fields.entry : null) || (fields.sl && fields.sl < 5000 ? fields.sl : null);
         const _isSlBreachClosed3 = _sblAutoClosedPostIds.has(post.id); // Path A: SL-breach-closed → ignore VM close price, use SL as exit
         const exitPrice = getWeightedExitPrice(postReplies, isClosed ? { sl: _slResolved3, closePrice: _isSlBreachClosed3 ? null : _closePrice3, isSell: fields.action === 'SELL' } : null);
-        // For auto-closed partial exits: prefer getWeightedExitPrice (which now includes [CLOSEPRICE:X])
-        // Fall back to latestCmp only when no CLOSEPRICE is available (older behaviour)
-        const _cumExitDisp = getCumulativeExit(postReplies);
-        const _slForExit3 = _slResolved3; // resolved SL incl. Cost (= entry price); null from getLastSLNumeric caused latestCmp bypass on cost-SL partial exits
-        const _effectiveExitPrice = (isClosed && _cumExitDisp > 0 && _cumExitDisp < 100 && !_closePrice3 && latestCmp && !(_slForExit3 && _slForExit3 < 5000))
-            ? latestCmp : exitPrice;
+        // checkpoint tv07_pnl_fix (2026-12-28): removed the latestCmp bypass. Approved SL/CMP
+        // rule: an ordinary CMP mention is never a valid remainder valuation on its own — only
+        // explicit closePrice or the resolved SL (retained or admin-revised) may value the
+        // un-exited remainder. getWeightedExitPrice already implements exactly that priority via
+        // its own closePrice/sl fallback, so _effectiveExitPrice is now simply its result.
+        // Rollback: restore _cumExitDisp/_slForExit3 and the latestCmp ternary above.
+        const _effectiveExitPrice = exitPrice;
 
         // Non-trade posts (general / market_update that appear in trade alert feed)
         if (!fields.instrument) {
@@ -4935,7 +6185,7 @@
         // Follow-ups
         let repliesHtml = '';
         if (postReplies.length > 0) {
-            const visibleReplies = postReplies.filter(r => !(r.content||'').includes('[T2S_UNLOCK]') && !/^\[HIGH:[\d.]+\]$/.test(r.content||'') && !/^\[LOW:[\d.]+\]$/.test(r.content||'') && !/^\[CLOSEPRICE:[\d.]+\]$/.test(r.content||''));
+            const visibleReplies = postReplies.filter(r => !(r.content||'').includes('[T2S_UNLOCK]') && !/^\[HIGH:[\d.]+\]$/.test(r.content||'') && !/^\[LOW:[\d.]+\]$/.test(r.content||'') && !/^\[CLOSEPRICE:[\d.]+\]$/.test(r.content||'') && !/^\[CMPCORRECT:[^\]]*\]$/.test(r.content||''));
             if (visibleReplies.length > 0) {
                 // Pre-calc cumulative exit + prevSL per reply in chronological order (oldest→newest)
                 const _chrono=[...visibleReplies].sort((a,b)=>new Date(a.sent_at||a.created_at)-new Date(b.sent_at||b.created_at));
@@ -4964,9 +6214,15 @@
             }
         }
 
+        // checkpoint tv09_hold_buttons (2026-12-28): structured Hold/Cancel Hold controls (BRD v1.3.1 §24.9)
+        const _isHeldOvernight3 = !isClosed && isHoldingOvernight(postReplies);
         const adminHtml3 = isAdmin ? `
-            <div style="display:flex;align-items:center;gap:6px;margin-top:4px;">
+            <div style="display:flex;align-items:center;gap:6px;margin-top:4px;flex-wrap:wrap;">
                 <button class="admin-reply-btn" onclick="toggleReplyBox('${post.id}')">↳ Add follow-up</button>
+                ${!isClosed ? `<button class="admin-reply-btn" onclick="toggleCmpCorrectBox('${post.id}')">✏️ Correct CMP</button>` : ''}
+                ${!isClosed ? (_isHeldOvernight3
+                    ? `<button class="admin-reply-btn" onclick="submitHoldAction('${post.id}',false,this)">✖ Cancel Hold</button>`
+                    : `<button class="admin-reply-btn" onclick="submitHoldAction('${post.id}',true,this)">🌙 Hold Overnight</button>`) : ''}
                 <button class="admin-delete-btn" onclick="deletePost('${post.id}')">🗑 Delete</button>
             </div>
             <div class="admin-compose-box" id="compose-${post.id}">
@@ -4980,7 +6236,17 @@
                     ${post.audience==='paid_only'&&!isClosed?`<button style="padding:9px 10px;background:#f59e0b;color:#fff;border:none;border-radius:8px;font-size:0.78rem;font-weight:600;cursor:pointer;font-family:inherit;" onclick="forceUnlock('${post.id}')">🔓 Unlock</button>`:''}
                     <button class="admin-compose-send" onclick="sendReply('${post.id}','trades',this)">Send →</button>
                 </div>
-            </div>` : '';
+            </div>
+            ${!isClosed ? `
+            <!-- checkpoint tv05_cmp_correction (2026-12-28): manual CMP correction control (BRD v1.3.1 §4/§24.5) -->
+            <div class="admin-compose-box" id="cmp-correct-box-${post.id}">
+                <input type="number" step="0.05" class="admin-compose-textarea" id="cmp-correct-input-${post.id}" placeholder="Corrected CMP (₹)" style="height:auto;padding:9px 10px;" value="${latestCmp||''}">
+                <textarea class="admin-compose-textarea" id="cmp-correct-reason-${post.id}" placeholder="Reason (optional)" style="margin-top:6px;min-height:40px;"></textarea>
+                <div class="admin-compose-row">
+                    <button class="admin-compose-cancel" onclick="toggleCmpCorrectBox('${post.id}')">Cancel</button>
+                    <button class="admin-compose-send" onclick="submitCmpCorrection('${post.id}',this)">Save Correction →</button>
+                </div>
+            </div>` : ''}` : '';
 
         // not_triggered: compact card — only when trade is still active (not auto-closed)
         if (tradeState3 === 'not_triggered' && !isClosed) {
@@ -5001,22 +6267,14 @@
             // T2S-UAT-20260721-002: direction multiplier — SELL profit = entry - exit, BUY = exit - entry
             const _pnlDir3 = fields.action === 'SELL' ? -1 : 1;
             let maxPnlPts3 = null, maxPnlRs3 = null;
+            // checkpoint tv07_pnl_fix (2026-12-28): removed the independent "adjusted-entry"
+            // formula — it was mis-scaled by a factor of 100/remaining% (confirmed defect, TV-07
+            // findings report). Section 3 now always uses _effectiveExitPrice, the same
+            // authoritative weighted-exit figure Section 2.5 already uses, so both sections and
+            // the headline "Effective Exit" price shown on this same card stay consistent.
+            // Rollback: restore the _cumExit3/_banked/_adjEntry branch above maxPnlPts3.
             if (fields.entry && _effectiveExitPrice) {
-                const _cumExit3 = getCumulativeExit(postReplies);
-                if (isClosed && _cumExit3 > 0 && _cumExit3 < 100 && latestCmp && !(_slForExit3 && _slForExit3 < 5000)) {
-                    // Adjusted-entry method: after partial exits, break-even shifts.
-                    // Guard: when a revised premium SL exists, remaining leg exited at SL — use _effectiveExitPrice instead.
-                    let _banked = 0;
-                    [...postReplies].reverse().forEach(r => {
-                        const fp = parseFollowUpContent(r.content||'');
-                        const _prc = fp.price || (fp.exitPct && fp.cmp && fp.cmp < 10000 ? fp.cmp : null);
-                        if (fp.exitPct && _prc) _banked += (_prc - fields.entry) * fp.exitPct;
-                    });
-                    const _adjEntry = fields.entry - _banked / (100 - _cumExit3);
-                    maxPnlPts3 = Math.round((latestCmp - _adjEntry) * _pnlDir3);
-                } else {
-                    maxPnlPts3 = Math.round((_effectiveExitPrice - fields.entry) * _pnlDir3);
-                }
+                maxPnlPts3 = Math.round((_effectiveExitPrice - fields.entry) * _pnlDir3);
                 maxPnlRs3 = Math.abs(maxPnlPts3) * lotSize3;
                 // Publish finalized P&L to Markets quick preview store — strict inheritance, no re-computation
                 window._mqpPnlStore = window._mqpPnlStore || {};
@@ -5026,45 +6284,42 @@
             const _barStyle3 = _loss3 ? 'background:#fee2e2;border-top:1px solid #fca5a5;' : '';
             const _badgeStyle3 = _loss3 ? 'background:#fee2e2;color:#dc2626;' : '';
             const _barLabel3 = _loss3 ? '🔴 Loss' : (maxPnlPts3 !== null ? '🟢 Profit' : '✅ Closed Trade');
-            // Fix: for LOSS trades, compute static session high/low from follow-up CMPs (frozen at exit time)
-            // so we don't show live data-live-high updating after SL was hit
-            const _lossShLabel3 = (() => {
-                if (!_loss3 || !fields.entry) return '';
-                const _shLbl = fields.action === 'SELL' ? 'Session Low' : 'Session High';
-                // 2c: prefer live-tracked peak over text-scan fallback (closes gap before [HIGH:X] is posted)
-                const _tracked = fields.action === 'SELL' ? _sessionOptionLows[post.id] : _sessionOptionHighs[post.id];
-                const _trackedValid = _tracked != null && (fields.action === 'SELL' ? _tracked < fields.entry : _tracked > fields.entry);
-                if (_trackedValid) return `<div style="display:flex;align-items:center;gap:6px;"><span style="font-size:0.67rem;color:var(--text-muted);font-weight:600;text-transform:uppercase;letter-spacing:0.04em;">${_shLbl}</span><span style="font-size:0.8rem;font-weight:700;color:#9ca3af;">₹${_tracked.toFixed(2)}</span></div>`;
-                const _lmp = fields.action === 'SELL' ? calculateMinPrice(fields.entry, postReplies) : calculateMaxProfit(fields.entry, postReplies);
-                if (!_lmp) return '';
-                const _shVal = fields.action === 'SELL' ? _lmp.min : _lmp.max;
-                return `<div style="display:flex;align-items:center;gap:6px;"><span style="font-size:0.67rem;color:var(--text-muted);font-weight:600;text-transform:uppercase;letter-spacing:0.04em;">${_shLbl}</span><span style="font-size:0.8rem;font-weight:700;color:#9ca3af;">₹${_shVal}</span></div>`;
-            })();
-            // Max possible: shown when overall trade is in PROFIT (not when overall loss)
-            let _maxPoss3 = null, _maxPossLabel3 = '';
-            if (!_loss3) {
-                if (fields.action === 'SELL') {
-                    const _optLow3 = extractLowFromReplies(postReplies);
-                    if (_optLow3 != null && fields.entry && _optLow3 < fields.entry) {
-                        _maxPoss3 = Math.round(fields.entry - _optLow3);
-                        _maxPossLabel3 = `<div style="font-size:0.7rem;font-weight:700;color:#d97706;">📈 Max possible +${_maxPoss3} pts <span style="color:var(--text-muted);font-weight:500;">(Low ₹${_optLow3})</span></div>`;
+            // checkpoint tv08_max_profit_fix (2026-12-28): approved TV-08 rule (BRD v1.3.1 §24.8)
+            // — see the identical comment at Section 2.5's _maxPoss25 block for the full
+            // rationale. Folds the former loss-only _lossShLabel3 ("Session High: ₹X", no pts/₹/%)
+            // into the same _maxPoss3/_maxPossLabel3 pair used for profit trades, now showing the
+            // approved pts + ₹-per-lot + % for both profit and loss closures. Rollback: restore
+            // the separate _lossShLabel3 IIFE and the profit-only `if (!_loss3) {...}` block with
+            // the bare "+N pts (High/Low ₹X)" label.
+            let _maxPoss3 = null, _maxPossRef3 = null, _maxPossLabel3 = '';
+            if (fields.entry) {
+                if (!_loss3) {
+                    if (fields.action === 'SELL') {
+                        const _optLow3 = extractLowFromReplies(postReplies);
+                        if (_optLow3 != null && _optLow3 < fields.entry) { _maxPoss3 = Math.round(fields.entry - _optLow3); _maxPossRef3 = _optLow3; }
+                        else { const _cm3 = calculateMinPrice(fields.entry, postReplies); if (_cm3 && _cm3.min < fields.entry) { _maxPoss3 = Math.round(fields.entry - _cm3.min); _maxPossRef3 = _cm3.min; } }
+                    } else {
+                        const _optHigh3 = extractHighFromReplies(postReplies);
+                        if (_optHigh3 != null && _optHigh3 > fields.entry) { _maxPoss3 = Math.round(_optHigh3 - fields.entry); _maxPossRef3 = _optHigh3; }
+                        else { const _cm3 = calculateMaxProfit(fields.entry, postReplies); if (_cm3 && _cm3.max > fields.entry) { _maxPoss3 = Math.round(_cm3.pts); _maxPossRef3 = _cm3.max; } }
                     }
                 } else {
-                    const _optHigh3 = extractHighFromReplies(postReplies);
-                    if (_optHigh3 != null && fields.entry && _optHigh3 > fields.entry) {
-                        _maxPoss3 = Math.round(_optHigh3 - fields.entry);
-                        _maxPossLabel3 = `<div style="font-size:0.7rem;font-weight:700;color:#d97706;">📈 Max possible +${_maxPoss3} pts <span style="color:var(--text-muted);font-weight:500;">(High ₹${_optHigh3})</span></div>`;
+                    const _tracked3 = fields.action === 'SELL' ? _sessionOptionLows[post.id] : _sessionOptionHighs[post.id];
+                    const _trackedValid3 = _tracked3 != null && (fields.action === 'SELL' ? _tracked3 < fields.entry : _tracked3 > fields.entry);
+                    if (_trackedValid3) { _maxPossRef3 = _tracked3; _maxPoss3 = Math.round(fields.action === 'SELL' ? fields.entry - _tracked3 : _tracked3 - fields.entry); }
+                    else {
+                        const _lmp3 = fields.action === 'SELL' ? calculateMinPrice(fields.entry, postReplies) : calculateMaxProfit(fields.entry, postReplies);
+                        if (_lmp3) {
+                            const _v3 = fields.action === 'SELL' ? _lmp3.min : _lmp3.max;
+                            if (fields.action === 'SELL' ? _v3 < fields.entry : _v3 > fields.entry) { _maxPossRef3 = _v3; _maxPoss3 = Math.round(fields.action === 'SELL' ? fields.entry - _v3 : _v3 - fields.entry); }
+                        }
                     }
                 }
             }
-            if (_maxPoss3 === null && !_loss3 && fields.entry) {
-                if (fields.action === 'SELL') {
-                    const _cm3 = calculateMinPrice(fields.entry, postReplies);
-                    if (_cm3 && _cm3.min < fields.entry) { _maxPoss3 = Math.round(fields.entry - _cm3.min); _maxPossLabel3 = `<div style="font-size:0.7rem;font-weight:700;color:#d97706;">📈 Max possible +${_maxPoss3} pts <span style="color:var(--text-muted);font-weight:500;">(Low ₹${_cm3.min})</span></div>`; }
-                } else {
-                    const _cm3 = calculateMaxProfit(fields.entry, postReplies);
-                    if (_cm3 && _cm3.max > fields.entry) { _maxPoss3 = Math.round(_cm3.pts); _maxPossLabel3 = `<div style="font-size:0.7rem;font-weight:700;color:#d97706;">📈 Max possible +${_maxPoss3} pts <span style="color:var(--text-muted);font-weight:500;">(High ₹${_cm3.max})</span></div>`; }
-                }
+            if (_maxPoss3 !== null) {
+                const _maxPossRs3 = Math.round(_maxPoss3 * lotSize3);
+                const _maxPossPct3 = Math.round((_maxPoss3 / fields.entry) * 1000) / 10;
+                _maxPossLabel3 = `<div style="font-size:0.7rem;font-weight:700;color:#d97706;">📈 Max Profit (If Held) +${_maxPoss3} pts · ₹${_maxPossRs3.toLocaleString()} (+${_maxPossPct3}%) <span style="color:var(--text-muted);font-weight:500;">(${fields.action==='SELL'?'Low':'High'} ₹${_maxPossRef3})</span></div>`;
             }
             const _exitLegs3 = getExitLegs(postReplies, { closePrice: _isSlBreachClosed3 ? null : _closePrice3, sl: _slResolved3, isSell: fields.action === 'SELL' });
             const _exitLabel3 = _exitLegs3.length > 1 ? 'Effective Exit' : 'Exit';
@@ -5105,11 +6360,9 @@
                         </div>
                         ${_maxPoss3!==null
                             ?_maxPossLabel3
-                            :(_loss3
-                                ?_lossShLabel3
-                                :(!isMarketClosedNow()&&liveCmpKey)
-                                    ?`<div style="display:flex;align-items:center;gap:6px;"><span style="font-size:0.67rem;color:var(--text-muted);font-weight:600;text-transform:uppercase;letter-spacing:0.04em;">Session High</span><span style="font-size:0.8rem;font-weight:700;color:#16a34a;" data-live-high="${liveCmpKey}" data-post-id="${post.id}">—</span></div>`
-                                    :'')}
+                            :((!_loss3&&!isMarketClosedNow()&&liveCmpKey)
+                                ?`<div style="display:flex;align-items:center;gap:6px;"><span style="font-size:0.67rem;color:var(--text-muted);font-weight:600;text-transform:uppercase;letter-spacing:0.04em;">Session High</span><span style="font-size:0.8rem;font-weight:700;color:#16a34a;" data-live-high="${liveCmpKey}" data-post-id="${post.id}">—</span></div>`
+                                :'')}
                     </div>
                     <div style="display:flex;align-items:center;gap:2px;">${mkLikeBtn(post.id)}${shareBtn3}</div>
                 </div>
@@ -5122,6 +6375,13 @@
         const actionBadge3 = fields.action==='SELL'
             ? `<span style="background:#fee2e2;color:#b91c1c;padding:3px 8px;border-radius:6px;font-size:0.7rem;font-weight:700;">📉 SELLING</span>`
             : `<span style="background:#dcfce7;color:#15803d;padding:3px 8px;border-radius:6px;font-size:0.7rem;font-weight:700;">📈 BUYING</span>`;
+        // checkpoint tv09_hold_cancel (2026-12-28): approved BRD v1.3.1 §24.9 — "Show OVERNIGHT
+        // on the member card while the hold is active." Uses the same isHoldingOvernight() the
+        // auto-close fix above relies on, so the badge and the actual closure behaviour can
+        // never disagree.
+        const _overnightBadge3 = (tradeState3==='triggered' && isHoldingOvernight(postReplies))
+            ? `<span style="background:#ede9fe;color:#5b21b6;padding:3px 8px;border-radius:6px;font-size:0.68rem;font-weight:700;">🌙 OVERNIGHT</span>`
+            : '';
         // T2S-PROD-20260722-003: SL Breached auto-detection removed — state shown only via explicit follow-up messages
         const _activeLegs3 = cumExit3 > 0 && cumExit3 < 100 ? getExitLegs(postReplies) : [];
         // Session low seed: for SELL trades with a partial exit, the option price already reached the exit price,
@@ -5162,6 +6422,7 @@
                     ? `<div style="display:flex;justify-content:space-between;align-items:center;flex:1;">
                         <div style="display:flex;align-items:center;gap:5px;">
                             ${actionBadge3}
+                            ${_overnightBadge3}
                             ${tradeState3==='triggered'&&liveCmpKey?`<span style="font-size:0.7rem;display:none;" ${computePlBadgeAttrs(fields,postReplies,liveCmpKey)}></span>`:''}
                         </div>
                         <span class="update-time">${dateTimeStr}</span>
@@ -5173,6 +6434,7 @@
                         </div>
                         <div style="display:flex;align-items:center;gap:5px;">
                             ${actionBadge3}
+                            ${_overnightBadge3}
                             ${tradeState3==='triggered'&&liveCmpKey?`<span style="font-size:0.7rem;display:none;" ${computePlBadgeAttrs(fields,postReplies,liveCmpKey)}></span>`:''}
                         </div>
                     </div>`
@@ -5188,6 +6450,7 @@
                 <span style="font-size:0.67rem;color:var(--text-muted);font-weight:600;text-transform:uppercase;letter-spacing:0.04em;">${fields.action==='SELL'?'Session Low':'Session High'}</span>
                 <span style="font-size:0.8rem;font-weight:700;color:#16a34a;" ${fields.action==='SELL'?`data-live-low="${post.id}" data-live-low-key="${liveCmpKey}"`:`data-live-high="${liveCmpKey}" data-post-id="${post.id}"`} data-entry="${fields.action==='SELL'?(_initialLow3||''):(_initialHigh3||'')}">${fields.action==='SELL'?(_initialLow3?`₹${_initialLow3}`:'—'):(_initialHigh3?`₹${_initialHigh3}`:'—')}</span>
             </div>
+            ${_mpBadgePlaceholder(post.id,fields.action==='SELL',fields.entry,fields.instrument)}
             ${whyRow3}
             ${repliesHtml}
             <div class="trigger-banner" style="justify-content:space-between;">${statePill3}<div style="display:flex;align-items:center;gap:2px;">${mkLikeBtn(post.id)}${shareBtn3}</div></div>
@@ -5409,6 +6672,7 @@
                         if (/^\[HIGH:[\d.]+\]$/.test(r.content||'')) return false;
                         if (/^\[LOW:[\d.]+\]$/.test(r.content||'')) return false;
                         if (/^\[CLOSEPRICE:[\d.]+\]$/.test(r.content||'')) return false;
+                        if (/^\[CMPCORRECT:[^\]]*\]$/.test(r.content||'')) return false; // checkpoint tv05_cmp_correction (2026-12-28)
                         if (r.audience==='paid_only' && isFreeViewer) return false;
                         return true;
                     });
@@ -5565,6 +6829,143 @@
         const paidBtn = document.getElementById('na-aud-paid');
         if(allBtn)  allBtn.classList.toggle('selected', val === 'all');
         if(paidBtn) paidBtn.classList.toggle('selected', val === 'paid_only');
+    }
+
+    // ── EQUITY/CASH (Step 25, BRD v1.3.1 §6/§9/§10) ──────────────────────────
+    // checkpoint step25_equitycash (2026-12-28): Slice 1 — own instrument sub-tab, own quick-post
+    // compose, own member-facing table. See the Step 25 scoping note for the full slice plan.
+    let _eaAction = 'BUY';
+    function selectTradeInstrumentSubtab(which) {
+        const optBtn = document.getElementById('ta-subtab-options-btn');
+        const eqBtn  = document.getElementById('ta-subtab-equity-btn');
+        const optDiv = document.getElementById('options-subtab-content');
+        const eqDiv  = document.getElementById('equity-subtab-content');
+        const isOptions = which === 'options';
+        if (optDiv) optDiv.style.display = isOptions ? '' : 'none';
+        if (eqDiv)  eqDiv.style.display  = isOptions ? 'none' : '';
+        [[optBtn,isOptions],[eqBtn,!isOptions]].forEach(([btn,on]) => {
+            if (!btn) return;
+            btn.classList.toggle('on', on);
+            btn.style.background = on ? 'var(--primary)' : '#fff';
+            btn.style.color = on ? '#fff' : 'var(--text-main)';
+        });
+        if (!isOptions && !document.getElementById('equity-alert-container').dataset.loaded) fetchEquityTradeAlerts();
+    }
+
+    function selectEaAction(action) {
+        _eaAction = action;
+        const buyBtn = document.getElementById('ea-buy-btn');
+        const sellBtn = document.getElementById('ea-sell-btn');
+        if (action === 'BUY') {
+            if (buyBtn) { buyBtn.style.background = '#dcfce7'; buyBtn.style.color = '#15803d'; }
+            if (sellBtn) { sellBtn.style.background = '#fff'; sellBtn.style.color = '#6b7280'; }
+        } else {
+            if (sellBtn) { sellBtn.style.background = '#fee2e2'; sellBtn.style.color = '#b91c1c'; }
+            if (buyBtn) { buyBtn.style.background = '#fff'; buyBtn.style.color = '#6b7280'; }
+        }
+    }
+
+    function toggleNewEquityAlertBox() {
+        const box = document.getElementById('new-equity-alert-box');
+        if (!box) return;
+        box.style.display = box.style.display === 'none' ? 'block' : 'none';
+    }
+
+    // Source-hierarchy reconciliation (owner decision, 28 Dec 2026): previously this field-
+    // disabling IIFE enforced "T2 requires T1" at the UI layer. The approved design_prototype
+    // (A2 spec) requires target fields to be genuinely independent/always-enabled at the
+    // presentation layer; the BRD v1.3.1 §6.1 dependency rule itself is unchanged and still
+    // governs — moved to a submission-time check only, in sendNewEquityAlert() below
+    // ("T2 requires T1" alert). T3 input isn't offered in this slice at all, per the scoping note.
+
+    // Codex Round 1 finding: the original version only checked fields were non-empty — BRD
+    // §6.1/§6.3 also require validating the setup against market data at publication, blocking
+    // an already-satisfied entry condition, and validating targets against direction/entry.
+    // All of the checks below run BEFORE posting; none of them are a live, continuously-polled
+    // check (there is no live stock CMP feed in this slice, see §2d of the implementation
+    // report) — they are a one-time validation at the moment of publication, using the
+    // admin-supplied Publication CMP as the permitted manual fallback BRD §6.1 itself allows
+    // when no live market data is available.
+    async function sendNewEquityAlert() {
+        const stock   = (document.getElementById('ea-stock').value || '').trim().toUpperCase();
+        const mode    = document.getElementById('ea-entry-mode').value;
+        const entry   = parseFloat(document.getElementById('ea-entry').value);
+        const pubCmp  = parseFloat(document.getElementById('ea-pub-cmp').value);
+        const sl      = parseFloat(document.getElementById('ea-sl').value);
+        const t1Raw   = (document.getElementById('ea-t1').value || '').trim();
+        const t2Raw   = (document.getElementById('ea-t2').value || '').trim();
+        const t1      = t1Raw ? parseFloat(t1Raw) : null;
+        const t2      = t2Raw ? parseFloat(t2Raw) : null;
+        const holding = document.getElementById('ea-holding').value;
+        const reason  = (document.getElementById('ea-reason').value || '').trim();
+        // checkpoint step25_equitycash_slice3 (2026-12-28): only read/validated when Candle-
+        // based is selected — BRD §6.2's fixed 5m/15m/30m/Daily/Weekly list (the <select>'s own
+        // option set already constrains this; no free text is possible).
+        const isCandle = mode === 'Candle-based';
+        const candleTf = isCandle ? document.getElementById('ea-candle-tf').value : null;
+
+        if (!stock) { alert('Select a stock.'); return; }
+        if (!(entry > 0)) { alert('Enter a valid, positive entry price.'); return; }
+        if (!(pubCmp > 0)) { alert('Enter the current market price (Publication CMP). BRD §6.1: required when no live market data feed is available.'); return; }
+        if (!(sl > 0))    { alert('Enter a valid, positive Stop Loss.'); return; }
+        if (t1Raw && !(t1 > 0)) { alert('T1 must be a valid, positive price.'); return; }
+        if (t2Raw && !(t2 > 0)) { alert('T2 must be a valid, positive price.'); return; }
+        if (t2Raw && !t1Raw) { alert('T2 requires T1.'); return; } // BRD §6.1
+
+        // BRD §6.1: "do not publish if the entry condition has already been satisfied" —
+        // checked against the admin-supplied Publication CMP, the only market-data reference
+        // this slice has. Not applicable to Candle-based entries: BRD §6.2 ties candle-based
+        // triggering to a completed candle CLOSE, not a raw CMP-vs-entry comparison, so there is
+        // no equivalent "already satisfied" check to run against a single CMP snapshot here.
+        if (!isCandle && (mode === 'Above' || mode === 'Crosses Above') && pubCmp >= entry) {
+            alert(`Entry condition already satisfied: CMP ₹${pubCmp} is already at/above the entry ₹${entry}.`); return;
+        }
+        if (!isCandle && (mode === 'Below' || mode === 'Crosses Below') && pubCmp <= entry) {
+            alert(`Entry condition already satisfied: CMP ₹${pubCmp} is already at/below the entry ₹${entry}.`); return;
+        }
+
+        // BRD §6.3 — direction-aware SL/target validation (BUY: SL below entry, targets above
+        // entry and increasing; SELL: mirrored).
+        if (_eaAction === 'BUY') {
+            if (!(sl < entry)) { alert('For a BUY, Stop Loss must be below the entry price.'); return; }
+            if (t1Raw && !(t1 > entry)) { alert('For a BUY, T1 must be above the entry price.'); return; }
+            if (t2Raw && !(t2 > t1)) { alert('For a BUY, T2 must be above T1.'); return; }
+        } else {
+            if (!(sl > entry)) { alert('For a SELL, Stop Loss must be above the entry price.'); return; }
+            if (t1Raw && !(t1 < entry)) { alert('For a SELL, T1 must be below the entry price.'); return; }
+            if (t2Raw && !(t2 < t1)) { alert('For a SELL, T2 must be below T1.'); return; }
+        }
+
+        const targets = [];
+        if (t1Raw) targets.push(`T1=${t1}`);
+        if (t2Raw) targets.push(`T2=${t2}`);
+        let content = `[EQUITY_TRADE]\nStock: ${stock}\nAction: ${_eaAction}\nEntry Mode: ${mode}\nEntry Price: ${entry}\nSL: ${sl}`;
+        if (targets.length) content += `\nTargets: ${targets.join(',')}`;
+        if (isCandle) content += `\nCandle Timeframe: ${candleTf}`;
+        content += `\nHolding: ${holding}\nPublication CMP: ${pubCmp}`;
+        if (reason) content += `\nReason: ${reason}`;
+        const btn = document.getElementById('new-equity-alert-send-btn');
+        btn.disabled = true; btn.textContent = 'Posting...';
+        try {
+            await sbFetch('posts', {
+                method: 'POST',
+                body: JSON.stringify({
+                    content, post_type: 'trade_alert', audience: 'all',
+                    allow_sharing: true, is_deleted: false, sent_at: new Date().toISOString()
+                })
+            });
+            ['ea-stock','ea-entry','ea-pub-cmp','ea-sl','ea-t1','ea-t2','ea-reason'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+            document.getElementById('ea-entry-mode').value = 'Above';
+            document.getElementById('ea-candle-row').style.display = 'none';
+            selectEaAction('BUY');
+            toggleNewEquityAlertBox();
+            btn.disabled = false; btn.textContent = 'Post Trade →';
+            fetchEquityTradeAlerts();
+        } catch(e) {
+            console.error('Equity trade post failed:', e);
+            alert('Failed to post. Check connection.');
+            btn.disabled = false; btn.textContent = 'Post Trade →';
+        }
     }
 
     // ── ADMIN UPDATES COMPOSE (general posts + live banners) ─────────────────
@@ -5732,6 +7133,90 @@
         }
     }
 
+    // checkpoint tv05_cmp_correction (2026-12-28): manual CMP correction — BRD v1.3.1 §4/§24.5.
+    // Design doc: Option and Equity-cash module/UAT/03_Implementation/
+    // Trade2Spend_TV05_Manual_CMP_Correction_Design.md
+    function toggleCmpCorrectBox(postId) {
+        const box = document.getElementById(`cmp-correct-box-${postId}`);
+        if (!box) return;
+        box.classList.toggle('open');
+        if (box.classList.contains('open')) {
+            const inp = document.getElementById(`cmp-correct-input-${postId}`);
+            inp.focus();
+            setTimeout(() => box.scrollIntoView({ behavior: 'smooth', block: 'nearest' }), 380);
+        }
+    }
+
+    async function submitCmpCorrection(postId, btnEl) {
+        const inp = document.getElementById(`cmp-correct-input-${postId}`);
+        const reasonEl = document.getElementById(`cmp-correct-reason-${postId}`);
+        const newVal = parseFloat(inp.value);
+        // Validation per BRD §24.5 point 6: reject non-numeric and negative; zero is permitted (Options).
+        if (inp.value.trim() === '' || isNaN(newVal) || newVal < 0) {
+            alert('Please enter a valid CMP (zero or a positive number).');
+            return;
+        }
+        const oldVal = parseFloat(inp.dataset.oldCmp || inp.defaultValue) || 0;
+        const adminMobile = (window._cachedMember && window._cachedMember.mobile) || '';
+        let reason = (reasonEl ? reasonEl.value.trim() : '').replace(/\]/g, ''); // strip ']' so it can never prematurely close the marker bracket
+        const content = `[CMPCORRECT:${newVal}:${oldVal}:${adminMobile}:${reason}]`;
+
+        const btn = btnEl || document.querySelector(`#cmp-correct-box-${postId} .admin-compose-send`);
+        if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+        try {
+            await sbFetch('posts', {
+                method: 'POST',
+                body: JSON.stringify({
+                    content,
+                    post_type:     'follow_up',
+                    audience:      'all',
+                    allow_sharing: false,
+                    is_deleted:    false,
+                    parent_id:     postId,
+                    sent_at:       new Date().toISOString()
+                })
+            });
+            toggleCmpCorrectBox(postId);
+            fetchTradeAlerts(); // re-fetch + inject + re-render immediately (see fetchTradeAlerts' own injection block)
+        } catch(e) {
+            console.error('CMP correction failed:', e);
+            alert('Failed to save. Check connection.');
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = 'Save Correction →'; }
+        }
+    }
+
+    // checkpoint tv09_hold_buttons (2026-12-28): structured Hold/Cancel Hold controls — BRD
+    // v1.3.1 §24.9. Deliberately posts a plain, ordinary, member-visible follow-up using exactly
+    // the phrasing parseFollowUpContent/isHoldingOvernight already recognize (the same natural-
+    // language detection the already-closed TV-09 BLOCKER fix relies on) — no new marker, no new
+    // parser branch, no new exclusion sites; reuses only already-tested logic. Members already
+    // see the OVERNIGHT badge when held, so a plain confirming update is not a new disclosure.
+    async function submitHoldAction(postId, hold, btnEl) {
+        const content = hold ? 'Holding overnight.' : 'Not holding overnight.';
+        if (btnEl) { btnEl.disabled = true; }
+        try {
+            await sbFetch('posts', {
+                method: 'POST',
+                body: JSON.stringify({
+                    content,
+                    post_type:     'follow_up',
+                    audience:      'all',
+                    allow_sharing: false,
+                    is_deleted:    false,
+                    parent_id:     postId,
+                    sent_at:       new Date().toISOString()
+                })
+            });
+            fetchTradeAlerts();
+        } catch(e) {
+            console.error('Hold action failed:', e);
+            alert('Failed to save. Check connection.');
+        } finally {
+            if (btnEl) { btnEl.disabled = false; }
+        }
+    }
+
     function selectReplyAud(postId, val) {
         replyAudience[postId] = val;
         document.getElementById(`aud-all-${postId}`).classList.toggle('selected', val === 'all');
@@ -5771,20 +7256,10 @@
             // Refresh the correct tab
             if (fromTab === 'trades') fetchTradeAlerts();
             else fetchUpdates();
-            // Push notification for follow-ups — pass postId so server dedup prevents duplicates
-            if (fromTab === 'trades') {
-                fetch('https://api.trade2spend.com/send-push', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'x-t2s-secret': localStorage.getItem('t2s_execute_secret') || '' },
-                    body: JSON.stringify({ title: '📊 Trade Update — Trade2Spend', body: text.slice(0, 100), tag: 't2s-followup', url: 'https://app.trade2spend.com/#trades', postId: _replyPostId, post_type: 'follow_up' })
-                }).catch(() => {});
-            } else if (fromTab === 'updates') {
-                fetch('https://api.trade2spend.com/send-push', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json', 'x-t2s-secret': localStorage.getItem('t2s_execute_secret') || '' },
-                    body: JSON.stringify({ title: '📢 Trade2Spend Update', body: text.slice(0, 100), tag: 't2s-followup', url: 'https://app.trade2spend.com/#updates', postId: _replyPostId, post_type: 'follow_up' })
-                }).catch(() => {});
-            }
+            // checkpoint push_isolation_fix (2026-12-27) — push notification for follow-ups
+            // removed in UAT: this file has no way to obtain a real Production push secret
+            // of its own, and /send-push only ever reaches Production's real member devices.
+            // The reply above is still saved to the UAT database and still renders normally.
 
         } catch(e) {
             console.error('Reply failed:', e);
@@ -6272,6 +7747,7 @@
             reps.forEach(r => { (rMap[r.parent_id] = rMap[r.parent_id] || []).push(r); });
             const unresolved = [];
             for (const post of posts) {
+                if (isEquityTradePost(post.content)) continue; // checkpoint step25_equitycash (2026-12-28): this alert is Options-specific
                 const pr = rMap[post.id] || [];
                 let cum = 0, hasFullExit = false;
                 for (const r of [...pr].reverse()) {
@@ -6548,6 +8024,14 @@
     <div class="why-popup-title">📝 Why this trade</div>
     <div class="why-popup-body" id="why-popup-content"></div>
     <p class="why-popup-note">Educational purposes only · Not investment advice</p>
+  </div>
+</div>
+
+<!-- EQUITY/CASH TRADE DETAIL (M2, Step 25 Slice 2) -->
+<div id="eqDetailModal" onclick="if(event.target.id==='eqDetailModal')closeEquityTradeDetail()">
+  <div class="eq-detail-box">
+    <div class="close-btn" onclick="closeEquityTradeDetail()">✕</div>
+    <div id="eq-detail-content"></div>
   </div>
 </div>
 
