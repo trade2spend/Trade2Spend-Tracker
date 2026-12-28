@@ -1,3 +1,4 @@
+<!-- T2S-UAT-20261227-002 | admin_uat.html: f3_storage_isolation — Step 23 F-3 finding (confirmed collision on 10 localStorage keys shared, unprefixed, with Trading_Bot/index.html on the same origin: api_rate, camp_state, t2s_algo_bot_token, t2s_algo_bot_username, t2s_algo_trades_<date>, t2s_paper_mode, t2s_totp_asked, tm_api_key, tm_gh_token, tm_tg_token — 2 are real third-party credentials, tm_tg_token/t2s_algo_bot_token and tm_api_key; the rest are local display/cache state; t2s_paper_mode does not gate real order execution, which is server-side only). _ak() extended with one added branch: a name not starting with t2s_ is now prefixed 't2s_uat_' + name instead of being returned unchanged (existing t2s_* behaviour, including t2s_admin_* and t2s_execute_secret, is byte-for-byte unchanged — the added branch only fires for names the regex didn't already match). All 10 keys' read/write/removal call sites (including the dynamic t2s_algo_trades_+today key) now wrapped in _ak(...). No value was copied from the old shared keys to the new UAT-prefixed ones — Setup-tab credentials (Telegram bot token, Anthropic key, GitHub token) and the paper-mode toggle will read as unset in UAT until re-entered there; this is intentional, not a bug. Telegram send destinations (@T2Sview, not @trade2spend) are unchanged — only the credential key names moved, not where messages are sent. Trading_Bot/index.html, server.js, index.html, push_pwa.py, push_uat.py: untouched. Rollback: revert _ak() to `function _ak(name) { return _isUatBuild() ? name.replace(/^t2s_/, 't2s_uat_') : name; }` and revert each of the ~26 call-site edits listed in Trade2Spend_F3_Admin_Storage_Isolation_Implementation_Report.md back to its original unwrapped localStorage key literal. -->
 <!-- T2S-UAT-20261120-001 | admin_uat.html: small_batch — (B4) Members → Remove access also marks the member's newest request, only if it is approved, as blocked + block_reason removed + date (so Apply again within 30 days skips the name); request card label "Removed (admin)" with "Removed on: date · By admin" (not "Blocked"), label key updated; needs server door rule allowing block_reason removed. (B6) Activity → Removed list: one card per member; "Applied again" + ✓ Approve only when their newest request is pending and was sent after the removal; Approve re-reads the request (same member, still pending), asks to confirm, then uses the same approval as Requests; needs UAT/sql/20261120_removed_list_approve.sql. Rollback: restore admin_uat.html.bak_20261120_pre_smallbatch. -->
 <!-- T2S-UAT-20261119-003 | admin_uat.html: admin_autolock precision (owner: lock as soon as 30 min pass) — last input saved at most once a second (was 15 s, which could lock up to 15 s early) and the timer fires 0.05 s after the deadline (was 0.5 s). Rollback: restore admin_uat.html.bak_20261119_pre_lockexact. -->
 <!-- T2S-UAT-20261119-002 | admin_uat.html: admin_autolock (owner-approved) — the page locks itself and asks for the PIN after 30 minutes with no tap/click/typing/mouse-wheel (other open admin tabs lock too), or when the 8-hour login pass runs out; checked on page open (no logged-in flash), on return to the tab / laptop wake / focus, and by one timer to the next deadline (no polling). PIN-only lock: never clears the prod TOTP window. Unsent typing is lost on lock (owner informed). Rollback: restore admin_uat.html.bak_20261119_pre_autolock. -->
@@ -1669,7 +1670,7 @@ body{background:var(--bg);min-height:100vh;}
 function _isUatBuild() { return true; }
 // Admin-login browser storage name. UAT and prod admin are on the same website (one shared
 // browser storage), so UAT uses its own names and never reads, changes or deletes prod's.
-function _ak(name) { return _isUatBuild() ? name.replace(/^t2s_/, 't2s_uat_') : name; }
+function _ak(name) { if (!_isUatBuild()) return name; return /^t2s_/.test(name) ? name.replace(/^t2s_/, 't2s_uat_') : 't2s_uat_' + name; }
 function _uatOnly(msg) { showToast(msg || 'Not available in UAT — this action reaches the live production platform.'); }
 
 // checkpoint admin_autolock (2026-11-19, owner-approved) — the admin page locks ITSELF and asks for
@@ -1742,11 +1743,11 @@ const strikeStep={nifty:50,banknifty:100,sensex:100,stock:5,futures:50};
 
 window.onload=()=>{
   if(typeof campOnLoad==='function') campOnLoad();
-  const tg=localStorage.getItem('tm_tg_token');
+  const tg=localStorage.getItem(_ak('tm_tg_token'));
   if(tg) document.getElementById('tg-token-input').value=tg;
-  const api=localStorage.getItem('tm_api_key');
+  const api=localStorage.getItem(_ak('tm_api_key'));
   if(api) document.getElementById('api-key-input').value=api;
-  const gh=localStorage.getItem('tm_gh_token');
+  const gh=localStorage.getItem(_ak('tm_gh_token'));
   const ghEl=document.getElementById('gh-token-input');
   if(gh && ghEl) ghEl.value=gh;
   updatePreview();
@@ -3908,7 +3909,7 @@ async function saveNewPin() {
 function saveAlgoBotToken() {
   const k = document.getElementById('algo-bot-token-input').value.trim();
   if (!k) return;
-  localStorage.setItem('t2s_algo_bot_token', k);
+  localStorage.setItem(_ak('t2s_algo_bot_token'), k);
   const s = document.getElementById('algo-bot-saved');
   s.style.display = 'block';
   setTimeout(() => s.style.display = 'none', 2000);
@@ -3918,7 +3919,7 @@ function saveAlgoBotToken() {
 function saveAlgoBotUsername() {
   const k = document.getElementById('algo-bot-username-input').value.trim().replace('@','');
   if (!k) return;
-  localStorage.setItem('t2s_algo_bot_username', k);
+  localStorage.setItem(_ak('t2s_algo_bot_username'), k);
   const s = document.getElementById('algo-username-saved');
   s.style.display = 'block';
   setTimeout(() => s.style.display = 'none', 2000);
@@ -3926,7 +3927,7 @@ function saveAlgoBotUsername() {
 }
 
 async function verifyAlgoBotToken() {
-  const saved = localStorage.getItem('t2s_algo_bot_token');
+  const saved = localStorage.getItem(_ak('t2s_algo_bot_token'));
   const el    = document.getElementById('algo-token-verify');
   if (!saved) { el.textContent = '❌ No token saved.'; el.style.color='#dc2626'; return; }
   el.textContent = '🔍 Verifying...';
@@ -3937,7 +3938,7 @@ async function verifyAlgoBotToken() {
       el.textContent = `✅ Valid! Bot: @${data.result.username}`;
       el.style.color = '#059669';
       // Auto-save username
-      localStorage.setItem('t2s_algo_bot_username', data.result.username);
+      localStorage.setItem(_ak('t2s_algo_bot_username'), data.result.username);
       document.getElementById('algo-bot-username-input').value = data.result.username;
     } else {
       el.textContent = `❌ Invalid: ${data.description}`;
@@ -3952,7 +3953,7 @@ async function verifyAlgoBotToken() {
 
 function savePaperMode() {
   const isOn = document.getElementById('paper-mode-toggle').checked;
-  localStorage.setItem('t2s_paper_mode', isOn ? '1' : '0');
+  localStorage.setItem(_ak('t2s_paper_mode'), isOn ? '1' : '0');
   const lbl = document.getElementById('paper-mode-label');
   if (isOn) {
     lbl.textContent = '📝 Paper Trading — ON (Safe)';
@@ -3981,7 +3982,7 @@ function refreshAlgoTab() {
   document.getElementById('algo-sl-display').textContent = g('sllvl') ? g('sllvl') + ' (' + selectedSLDir + ')' : '—';
 
   // Update status
-  const paperMode = localStorage.getItem('t2s_paper_mode') !== '0';
+  const paperMode = localStorage.getItem(_ak('t2s_paper_mode')) !== '0';
   document.getElementById('algo-status-text').textContent = '🟢 Bot Ready';
   document.getElementById('algo-status-sub').textContent = paperMode ? 'Paper Trading Mode — safe to test' : '⚠️ LIVE Mode — real orders';
 
@@ -4014,7 +4015,7 @@ function openAlgoModal() {
 
   const instrLabels = {nifty:'Nifty', banknifty:'BankNifty', sensex:'Sensex', stock:g('symbol')||'Stock', futures:'Futures'};
   const instr = g('instr');
-  const paperMode = localStorage.getItem('t2s_paper_mode') !== '0';
+  const paperMode = localStorage.getItem(_ak('t2s_paper_mode')) !== '0';
 
   const summary = `${g('action')} ${instrLabels[instr]} ${g('strike')} ${selectedExpiry} ${selectedType}
 Entry: ₹${g('entry') || '—'} | CMP: ₹${g('ocmp') || '—'}
@@ -4070,7 +4071,7 @@ async function sendAlgoBotMessage(qty, slDuration) {
   if (now - _lastAlgoSend < 2000) { showToast('Please wait before sending again.'); return; }
   _lastAlgoSend = now;
 
-  const paperMode = localStorage.getItem('t2s_paper_mode') !== '0';
+  const paperMode = localStorage.getItem(_ak('t2s_paper_mode')) !== '0';
 
   const instrLabels = {nifty:'NIFTY', banknifty:'BANKNIFTY', sensex:'SENSEX', stock:g('symbol').toUpperCase()||'STOCK', futures:'NIFTYFUT'};
   const instr = g('instr');
@@ -4107,7 +4108,7 @@ async function sendAlgoBotMessage(qty, slDuration) {
 
     // Open Telegram with payload pre-filled — user taps Send
     // This ensures message comes from USER side so bot can read it
-    const botUsername = localStorage.getItem('t2s_algo_bot_username') || 'Trade2Spend_Algo_Bot';
+    const botUsername = localStorage.getItem(_ak('t2s_algo_bot_username')) || 'Trade2Spend_Algo_Bot';
     window.open(`https://t.me/${botUsername}?text=${encoded}`, '_blank');
 
     showToast('📱 Telegram opening — tap Send to place order!');
@@ -4127,7 +4128,7 @@ async function sendAlgoBotMessage(qty, slDuration) {
 // ═══════════════════════════════════════
 function saveAlgoTrade(trade) {
   const today = new Date().toLocaleDateString('en-IN');
-  const key = 't2s_algo_trades_' + today;
+  const key = _ak('t2s_algo_trades_' + today);
   let trades = JSON.parse(localStorage.getItem(key) || '[]');
   trade.id = Date.now();
   trade.status = 'OPEN';
@@ -4138,7 +4139,7 @@ function saveAlgoTrade(trade) {
 
 function getTodayTrades() {
   const today = new Date().toLocaleDateString('en-IN');
-  return JSON.parse(localStorage.getItem('t2s_algo_trades_' + today) || '[]');
+  return JSON.parse(localStorage.getItem(_ak('t2s_algo_trades_' + today)) || '[]');
 }
 
 function renderAlgoPositions() {
@@ -4197,7 +4198,7 @@ function exportAlgoHistory() {
 // ═══════════════════════════════════════
 window.addEventListener('DOMContentLoaded', () => {
   // Paper mode toggle
-  const paperMode = localStorage.getItem('t2s_paper_mode') !== '0';
+  const paperMode = localStorage.getItem(_ak('t2s_paper_mode')) !== '0';
   document.getElementById('paper-mode-toggle').checked = paperMode;
   const lbl = document.getElementById('paper-mode-label');
   if (!paperMode) {
@@ -4430,7 +4431,7 @@ function generateTrade(){
   const err=document.getElementById('trade-err');
   err.style.display='none';
   if(!g('entry')){err.textContent='Please enter an entry price.';err.style.display='block';return;}
-  const apiKey=localStorage.getItem('tm_api_key')||'';
+  const apiKey=localStorage.getItem(_ak('tm_api_key'))||'';
   if(!apiKey){
     updatePreview();
     saveHistory(lastTradeMsg,'Trade');
@@ -4488,7 +4489,7 @@ function generateGeneral(){
   const useHdr=document.getElementById('gen-hdr').checked;
   const useFtr=document.getElementById('gen-ftr').checked;
   const ctx=g('gen-context')||'Market Update';
-  const apiKey=localStorage.getItem('tm_api_key')||'';
+  const apiKey=localStorage.getItem(_ak('tm_api_key'))||'';
   if(!apiKey){
     let msg='';
     if(useHdr) msg+=`📊 TRADE2SPEND ${ctx.toUpperCase()}\n━━━━━━━━━━━━━━━━━━\n\n`;
@@ -4545,7 +4546,7 @@ function renderGenOutput(msg){
 
 // ── API ──
 function callAPI(prompt,maxTokens){
-  const apiKey=localStorage.getItem('tm_api_key')||'';
+  const apiKey=localStorage.getItem(_ak('tm_api_key'))||'';
   if(!apiKey) return Promise.reject(new Error('No API key set. Please add key in Setup tab.'));
   return fetch('https://api.anthropic.com/v1/messages',{
     method:'POST',
@@ -4643,7 +4644,7 @@ async function pushUatToProd() {
 async function shareTG(type){
   const msg=type==='trade'?lastTradeMsg:lastGenMsg;
   if(!msg){showToast('Generate a message first.');return;}
-  const botToken=localStorage.getItem('tm_tg_token')||localStorage.getItem('t2s_algo_bot_token')||'';
+  const botToken=localStorage.getItem(_ak('tm_tg_token'))||localStorage.getItem(_ak('t2s_algo_bot_token'))||'';
   if(!botToken){
     navigator.clipboard.writeText(msg).catch(()=>{});
     showToast('No bot token. Message copied — paste in Telegram.');
@@ -4819,11 +4820,11 @@ function _isDuringMarketHours() {
 }
 function _totpAskedToday() {
   const today = new Date(new Date().toLocaleString('en-US', { timeZone:'Asia/Kolkata' })).toDateString();
-  return localStorage.getItem('t2s_totp_asked') === today;
+  return localStorage.getItem(_ak('t2s_totp_asked')) === today;
 }
 function _markTotpAsked() {
   const today = new Date(new Date().toLocaleString('en-US', { timeZone:'Asia/Kolkata' })).toDateString();
-  localStorage.setItem('t2s_totp_asked', today);
+  localStorage.setItem(_ak('t2s_totp_asked'), today);
 }
 
 let _quickTotpCallback = null;
@@ -4986,21 +4987,21 @@ async function checkServerStatus() {
 function saveTGKey(){
   const k=document.getElementById('tg-token-input').value.trim();
   if(!k)return;
-  localStorage.setItem('tm_tg_token',k);
+  localStorage.setItem(_ak('tm_tg_token'),k);
   const s=document.getElementById('tg-saved');s.style.display='block';
   setTimeout(()=>s.style.display='none',2000);
 }
 function saveAPIKey(){
   const k=document.getElementById('api-key-input').value.trim();
   if(!k)return;
-  localStorage.setItem('tm_api_key',k);
+  localStorage.setItem(_ak('tm_api_key'),k);
   const s=document.getElementById('api-saved');s.style.display='block';
   setTimeout(()=>s.style.display='none',2000);
 }
 function saveGHToken(){
   const k=document.getElementById('gh-token-input').value.trim();
   if(!k)return;
-  localStorage.setItem('tm_gh_token',k);
+  localStorage.setItem(_ak('tm_gh_token'),k);
   const s=document.getElementById('gh-saved');s.style.display='block';
   setTimeout(()=>s.style.display='none',2000);
   showToast('✓ GitHub token saved');
@@ -5361,7 +5362,7 @@ function roundRect(ctx,x,y,w,h,r,fill,stroke,strokeColor,strokeWidth){
 }
 
 async function postCampaignToTelegram(){
-  const botToken=localStorage.getItem('tm_tg_token')||localStorage.getItem('t2s_algo_bot_token')||'';
+  const botToken=localStorage.getItem(_ak('tm_tg_token'))||localStorage.getItem(_ak('t2s_algo_bot_token'))||'';
   if(!botToken){showToast('Add Telegram bot token in Setup first.');return;}
   const canvas=document.getElementById('camp-canvas');
   const caption=document.getElementById('camp-caption').textContent;
@@ -5403,9 +5404,9 @@ let isPaused=false;
 let campaignActive=false;
 
 function campOnLoad(){
-  const tk=localStorage.getItem('tm_tg_token');
+  const tk=localStorage.getItem(_ak('tm_tg_token'));
   if(tk) document.getElementById('tg-token-input') && (document.getElementById('tg-token-input').value=tk);
-  const saved=localStorage.getItem('camp_state');
+  const saved=localStorage.getItem(_ak('camp_state'));
   if(saved){
     try{
       const s=JSON.parse(saved);
@@ -5559,7 +5560,7 @@ function updateCaption(){
 }
 
 function saveState(){
-  localStorage.setItem('camp_state',JSON.stringify({date:closingDate,time:closingTime,tmpl:currentTemplate,paused:isPaused}));
+  localStorage.setItem(_ak('camp_state'),JSON.stringify({date:closingDate,time:closingTime,tmpl:currentTemplate,paused:isPaused}));
 }
 
 // ── CANVAS DRAWING ──
@@ -5698,7 +5699,7 @@ function drawT5(ctx,W,H,date,time,urgency){
 
 // ── POST ──
 async function postNow(){
-  const botToken=localStorage.getItem('tm_tg_token')||localStorage.getItem('t2s_algo_bot_token')||'';
+  const botToken=localStorage.getItem(_ak('tm_tg_token'))||localStorage.getItem(_ak('t2s_algo_bot_token'))||'';
   if(!botToken){showToast('Add bot token in Setup first.');return;}
   if(!closingDate){showToast('Please enter a closing date.');return;}
   const caption=document.getElementById('caption-text').textContent;
@@ -5735,7 +5736,7 @@ function downloadImage(){
 function saveToken(){
   const k=document.getElementById('tg-token').value.trim();
   if(!k)return;
-  localStorage.setItem('tm_tg_token',k);
+  localStorage.setItem(_ak('tm_tg_token'),k);
   const s=document.getElementById('tg-saved');s.style.display='block';
   setTimeout(()=>s.style.display='none',2000);
 }
@@ -5751,7 +5752,7 @@ const DAILY_LIMIT = 50;
 
 function getRateLimitData(){
   const today = new Date().toDateString();
-  const saved = localStorage.getItem('api_rate');
+  const saved = localStorage.getItem(_ak('api_rate'));
   if(saved){
     const d = JSON.parse(saved);
     if(d.date === today) return d;
@@ -5760,7 +5761,7 @@ function getRateLimitData(){
 }
 
 function saveRateLimitData(d){
-  localStorage.setItem('api_rate', JSON.stringify(d));
+  localStorage.setItem(_ak('api_rate'), JSON.stringify(d));
 }
 
 function incrementAPICount(){
@@ -5861,7 +5862,7 @@ async function shareTwitter(type){
   updateTwCharCount();
 
   // Get AI hashtags
-  const apiKey = localStorage.getItem('tm_api_key')||'';
+  const apiKey = localStorage.getItem(_ak('tm_api_key'))||'';
   let hashtags = ['#StockMarket','#NSE','#OptionsTrading','#Trade2Spend'];
   
   if(apiKey){
@@ -6191,7 +6192,7 @@ function buildCaption(){
 
 // ── TELEGRAM POST ──
 async function postResultToTelegram(){
-  const token = localStorage.getItem('tm_tg_token')||localStorage.getItem('t2s_algo_bot_token')||'';
+  const token = localStorage.getItem(_ak('tm_tg_token'))||localStorage.getItem(_ak('t2s_algo_bot_token'))||'';
   if(!token){ showToast('Add bot token in Setup tab first.'); return; }
   if(!uploadedImage){ showToast('Upload a screenshot first.'); return; }
   if(!document.getElementById('line1').value.trim()){ showToast('Add at least Line 1 text.'); return; }
@@ -6244,7 +6245,7 @@ async function shareResultTwitter(){
   document.getElementById('tw-modal').classList.add('open');
   updateTwCharCount();
 
-  const apiKey = localStorage.getItem('tm_api_key')||'';
+  const apiKey = localStorage.getItem(_ak('tm_api_key'))||'';
   if(apiKey){
     try{
       const resp = await fetch('https://api.anthropic.com/v1/messages',{
