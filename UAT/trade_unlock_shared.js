@@ -27,13 +27,30 @@
   function parseFollowUpContent(text) {
     const lo = (text||'').toLowerCase().trim();
     const r = { type:'status', price:null, exitPct:null, slRevised:null, cmp:null,
-                isHolding:false, isFullExit:false, noLossPossible:false, isAdminUnlock:false,
-                t1Hit:false, t2Hit:false, t3Hit:false,
+                isHolding:false, holdCancelled:false, isFullExit:false, noLossPossible:false, isAdminUnlock:false,
+                t1Hit:false, t2Hit:false, t3Hit:false, cmpCorrection:null,
                 _priceSpan:null, _slSpan:null, _cmpSpan:null };
     if (!text) return r;
     if (text.includes('[T2S_UNLOCK]')) { r.isAdminUnlock = true; return r; }
+    // checkpoint tv05_cmp_correction (2026-12-28, additive only — design doc:
+    // Option and Equity-cash module/UAT/03_Implementation/Trade2Spend_TV05_Manual_CMP_Correction_Design.md).
+    // New field, new independent branch — no existing field's value changes for any existing
+    // input. Format: [CMPCORRECT:<new>:<old>:<adminMobile>:<reason>] — new/old/adminMobile never
+    // contain a colon (numeric/mobile), reason is everything up to the closing bracket so a
+    // colon inside the reason is never mis-split.
+    const _cmpCorrectM = text.match(/^\[CMPCORRECT:([\d.]+):([\d.]+):([^:]*):([^\]]*)\]$/);
+    if (_cmpCorrectM) {
+        r.cmpCorrection = { new: parseFloat(_cmpCorrectM[1]), old: parseFloat(_cmpCorrectM[2]), adminMobile: _cmpCorrectM[3], reason: _cmpCorrectM[4] };
+        return r;
+    }
     const _negHoldRe = /\b(?:not|won'?t|will\s+not|wont|don'?t|dont|never)\b.{0,25}\bhold(?:ing)?\b.{0,20}\b(?:overnight|next\s+day|tomorrow)\b/i;
-    if (!_negHoldRe.test(text) && /hold(?:ing)?\s+(?:for\s+)?(?:next\s+day|tomorrow|overnight|long(?:\s+term)?|positional|swing|marathon|long\s+hold)|(?:positional|swing)\s+trade|overnight\s+position/i.test(text))
+    // checkpoint tv09_hold_cancel (2026-12-28, additive only — see uat.html's identical dated
+    // comment for the BLOCKER this fixes): holdCancelled is a NEW field, computed from the
+    // already-existing _negHoldRe pattern, used by uat.html's isTradeFullyClosed() to let an
+    // Admin explicitly cancel a prior overnight hold. Every existing field's value for any
+    // existing content is unchanged — this only adds a new field alongside them.
+    if (_negHoldRe.test(text)) r.holdCancelled = true;
+    else if (/hold(?:ing)?\s+(?:for\s+)?(?:next\s+day|tomorrow|overnight|long(?:\s+term)?|positional|swing|marathon|long\s+hold)|(?:positional|swing)\s+trade|overnight\s+position/i.test(text))
         r.isHolding = true;
     const loNoFuture = lo.replace(/(?:till|until|if|when)\s+(?:the\s+)?(?:sl|stop\s*loss)\s+(?:is\s+)?(?:hit|triggered)/gi,'');
     if (/\bsl\b.{0,20}(?:hit|triggered|gone|breached)|stop[\s-]?loss.{0,15}(?:hit|triggered)/.test(loNoFuture)) { r.isFullExit=true; r.type='exit'; }
@@ -197,6 +214,139 @@
     return f;
   }
 
+  // ── EQUITY/CASH (Step 25, BRD v1.3.1 §6/§9/§10) ──────────────────────────
+  // checkpoint step25_equitycash (2026-12-28): brand-new, additive functions for the
+  // Equity/Cash trading feature. Reuses posts.post_type='trade_alert' (no new value, no DB
+  // migration - the live posts_post_type_check constraint only allows trade_alert/follow_up/
+  // market_update/general/banner and there is no way to run a migration from this codebase).
+  // Equity/Cash posts are distinguished from Options posts purely by content: every Equity/Cash
+  // trade post's content starts with the literal line "[EQUITY_TRADE]" - isEquityTradePost()
+  // is the one shared discriminator both the existing Options pipeline (to exclude these posts)
+  // and the new Equity/Cash pipeline (to include only these posts) must use.
+  // Codex Round 1 finding: a prefix match (/^\[EQUITY_TRADE\]/) would also match
+  // "[EQUITY_TRADE] something" tacked onto other content, and nothing in the Options posting
+  // path formally reserves this string. Tightened to require the marker as the ENTIRE first
+  // line, not merely a prefix.
+  function isEquityTradePost(content) {
+    const firstLine = (content || '').trim().split('\n')[0];
+    return firstLine.trim() === '[EQUITY_TRADE]';
+  }
+
+  // Structured (not free-text/NLP) format, deliberately simple key:value lines - BRD's Equity/
+  // Cash fields are too numerous and exact for the organic, regex-heavy approach Options uses.
+  // Example:
+  // [EQUITY_TRADE]
+  // Stock: RELIANCE
+  // Action: BUY
+  // Entry Mode: Above
+  // Entry Price: 1280
+  // SL: 1250
+  // Targets: T1=1310,T2=1340
+  // Holding: Overnight
+  // Publication CMP: 1265
+  // Reason: Breakout above resistance
+  //
+  // "Publication CMP" (Codex Round 1 finding): BRD §6.1 requires the setup be validated at
+  // creation/publication and blocks publication on invalid market data unless Admin supplies a
+  // permitted manual publication CMP. Since no live cash-market LTP feed is exposed to the
+  // client in this slice (see the implementation report §2d), the admin-supplied CMP at
+  // creation time IS that permitted manual fallback, used only to validate the entry condition
+  // isn't already satisfied at the moment of posting - not a live, continuously polled price.
+  // checkpoint step25_equitycash_slice3 (2026-12-28): "Candle Timeframe" is a new, additive
+  // field - only set when Entry Mode is "Candle-based" (BRD §6.2: candle timeframes are 5m/15m/
+  // 30m/Daily/Weekly only, no custom intervals). Entry Mode itself stays a plain string, same as
+  // before - the create form is what constrains which value gets written.
+  function extractEquityTradeFields(content) {
+    const f = { stock:null, action:null, entryMode:null, entry:null, sl:null,
+                targets:{}, holding:'Overnight', reason:null, publicationCmp:null, candleTimeframe:null };
+    if (!isEquityTradePost(content)) return f;
+    const lines = (content || '').split('\n');
+    for (const line of lines) {
+      const m = line.match(/^([A-Za-z ]+):\s*(.*)$/);
+      if (!m) continue;
+      const key = m[1].trim().toLowerCase(), val = m[2].trim();
+      if (key === 'stock') f.stock = val.toUpperCase();
+      else if (key === 'action') f.action = /sell/i.test(val) ? 'SELL' : 'BUY';
+      else if (key === 'entry mode') f.entryMode = val;
+      else if (key === 'entry price') f.entry = parseFloat(val);
+      else if (key === 'sl') f.sl = parseFloat(val);
+      else if (key === 'holding') f.holding = /intraday/i.test(val) ? 'Intraday' : 'Overnight';
+      else if (key === 'reason') f.reason = val || null;
+      else if (key === 'publication cmp') f.publicationCmp = parseFloat(val);
+      else if (key === 'candle timeframe') f.candleTimeframe = val || null;
+      else if (key === 'targets') {
+        val.split(',').forEach(part => {
+          const tm = part.trim().match(/^T([123])=(\d+(?:\.\d+)?)$/i);
+          if (tm) f.targets['T' + tm[1]] = parseFloat(tm[2]);
+        });
+      }
+    }
+    return f;
+  }
+
+  // Lifecycle follow-up markers for Equity/Cash - structured, not free-text, so Slice 2/3
+  // (Custom Exit, Activity timeline, History, cancel/close reasons) have a solid base to build
+  // on rather than needing to reshape Slice 1's data later (per the Step 25 scoping note).
+  // [EQ_TRIGGERED:<price>]                    - admin confirms entry triggered at an observed price
+  // [EQ_SL:<price>]                           - SL revision (old value recoverable from history)
+  // [EQ_EXIT:<pctOfOriginal>:<price>:<label>] - a partial/target/custom exit, % against the
+  //                                             ORIGINAL 100% position (never the remaining)
+  // [EQ_HOLDTYPE:<Intraday|Overnight>]        - holding-type change
+  // [EQ_CANCEL:<reasonCode>:<remarks>]        - cancellation (pre-entry only)
+  // [EQ_CLOSE:<price>:<reasonCode>:<remarks>] - final closure (Codex Round 2, Slice 2: price
+  //                                             made mandatory, this legend corrected to match)
+  // [EQ_CMP:<price>]                          - Slice 2: a manual CMP refresh for an Active
+  //                                             trade's display-only running P&L (BRD §8: "Active
+  //                                             trades display running P&L"). There is no live
+  //                                             stock LTP feed in this project (see the Step 25
+  //                                             implementation report, §2d) - this gives Admin a
+  //                                             way to update the reference price members see,
+  //                                             on demand. Never used to auto-trigger entry/SL/
+  //                                             targets - those remain admin-confirmed only via
+  //                                             their own dedicated markers above.
+  // checkpoint step25_equitycash_step26 (2026-12-28): BRD §6.2 - "Pending trade: Admin may edit
+  // entry condition, trigger price and candle timeframe. Changes require explicit Save,
+  // validation, old/new audit records and member notification." One combined marker (BRD's own
+  // wording implies a single Save updates all three together) - entryMode values are from a
+  // fixed set (Above/Below/Crosses Above/Crosses Below/Candle-based), never containing a colon,
+  // so the colon-delimited format is safe. candleTimeframe is empty string when not applicable
+  // (price-based modes).
+  // [EQ_EDIT_ENTRY:<entryMode>:<entryPrice>:<candleTimeframe>]
+  function parseEquityFollowUp(content) {
+    const r = { type:null, price:null, exitPct:null, exitLabel:null, holding:null, reasonCode:null, remarks:null, entryMode:null, candleTimeframe:null };
+    const c = (content || '').trim();
+    let m;
+    if ((m = c.match(/^\[EQ_TRIGGERED:(\d+(?:\.\d+)?)\]$/))) { r.type='triggered'; r.price=parseFloat(m[1]); }
+    else if ((m = c.match(/^\[EQ_SL:(\d+(?:\.\d+)?)\]$/))) { r.type='sl_revised'; r.price=parseFloat(m[1]); }
+    else if ((m = c.match(/^\[EQ_EXIT:(\d+(?:\.\d+)?):(\d+(?:\.\d+)?):([^\]]*)\]$/))) { r.type='exit'; r.exitPct=parseFloat(m[1]); r.price=parseFloat(m[2]); r.exitLabel=m[3]||null; }
+    else if ((m = c.match(/^\[EQ_HOLDTYPE:(Intraday|Overnight)\]$/i))) { r.type='holdtype'; r.holding=m[1]; }
+    else if ((m = c.match(/^\[EQ_CANCEL:([^:]*):([^\]]*)\]$/))) { r.type='cancelled'; r.reasonCode=m[1]; r.remarks=m[2]||null; }
+    // Codex Round 1 (Slice 2) finding: a Close Trade event with no price meant a trade closed
+    // without a full set of EQ_EXIT legs had no valid final reference price. BRD §6.6: Close
+    // Trade must "record exit CMP/time, final P&L" - the price is now mandatory in the marker
+    // itself (unlike EQ_CANCEL, which stays priceless - BRD §6.6's "never-triggered trades" rule
+    // means a pre-entry cancellation correctly shows no P&L at all, nothing to record a price
+    // for). No existing caller posts [EQ_CLOSE:...] yet (Slice 3 scope) - safe to change format now.
+    else if ((m = c.match(/^\[EQ_CLOSE:(\d+(?:\.\d+)?):([^:]*):([^\]]*)\]$/))) { r.type='closed'; r.price=parseFloat(m[1]); r.reasonCode=m[2]; r.remarks=m[3]||null; }
+    else if ((m = c.match(/^\[EQ_CMP:(\d+(?:\.\d+)?)\]$/))) { r.type='cmp_update'; r.price=parseFloat(m[1]); }
+    // checkpoint step25_equitycash_slice3 (2026-12-28): BRD §6.2 - "If a candle-based trade's
+    // target levels are crossed before entry triggers, mark the trade Not Traded/Skipped." A
+    // distinct status from Cancelled per BRD §9.4/§10.1 ("Cancelled, Not Traded/Skipped and
+    // Tracking Stopped remain distinct backend statuses"). No reason list is specified for this
+    // one in the BRD (unlike Cancel/Close), so no reasonCode field - pre-entry only, same as
+    // Cancel, so (like EQ_CANCEL) it carries no price - BRD's "do not show artificial entry
+    // prices or P&L" for never-triggered trades applies here too.
+    else if (c === '[EQ_NOTTRADED]') { r.type='not_traded'; }
+    // Codex Round 1 (Step 26) finding: entryMode accepted any non-colon text. Every display
+    // site already wraps it in sanitizeHtml() before use (confirmed directly in uat.html), so
+    // this was not independently reproducible as XSS, but allowlisting to the 5 real entry
+    // modes is still a worthwhile tightening - matches EQ_HOLDTYPE's own existing
+    // (Intraday|Overnight) allowlist pattern immediately above, rather than being the one
+    // Equity/Cash marker that accepts free text for a field that only ever has 5 valid values.
+    else if ((m = c.match(/^\[EQ_EDIT_ENTRY:(Above|Below|Crosses Above|Crosses Below|Candle-based):(\d+(?:\.\d+)?):([^\]]*)\]$/))) { r.type='edit_entry'; r.entryMode=m[1]; r.price=parseFloat(m[2]); r.candleTimeframe=m[3]||null; }
+    return r;
+  }
+
   function getMainContent(c) { return (c||'').replace(/\[WHY\][\s\S]*?\[\/WHY\]/gi,'').trim(); }
 
   function getFreeUnlockedFields(replies, postSentAt) {
@@ -207,7 +357,7 @@
         if (c.includes('[T2S_UNLOCK]')) { u.all=true; return u; }
         const p = parseFollowUpContent(c);
         if (p.isFullExit) { u.callPut=true; u.entry=true; u.expiry=true; u.cmp=true; u.sl=true; }
-        if (p.exitPct) {
+        if (p.exitPct && (p.price || (p.cmp && p.cmp < 10000))) {
             cumExit = Math.min(100, cumExit + p.exitPct);
             if (cumExit >= 50) { u.callPut=true; u.entry=true; u.expiry=true; u.cmp=true; }
         }
@@ -271,7 +421,10 @@
     extractTradeAlertFields,
     getFreeUnlockedFields,
     getMainContent,
-    redactPostContent
+    redactPostContent,
+    isEquityTradePost,
+    extractEquityTradeFields,
+    parseEquityFollowUp
   };
 });
 
