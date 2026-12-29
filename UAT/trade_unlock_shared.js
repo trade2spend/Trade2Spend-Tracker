@@ -416,6 +416,122 @@
   // (the PARENT trade_alert post's own extracted summary fields, which DO have a getFreeUnlockedFields-driven
   // display gate the network response doesn't currently respect).
 
+  // checkpoint admin_placement_correction (2026-12-29): moved here, verbatim, from UAT/uat.html
+  // (where they were built across Step 25 Slices 1-3 and Step 26) so UAT/admin_uat.html can use
+  // the exact same state/P&L/timeline logic rather than a second, drifting copy — this module
+  // is already loaded by both pages. No behavior changed in the move; only a local _escHtml
+  // helper was added (getEquityTimeline used the caller's own sanitizeHtml(), which this module
+  // cannot assume exists in every page that loads it).
+  function _escHtml(str) {
+    return String(str == null ? '' : str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+  }
+
+  function getEquityTradeState(replies) {
+    const sorted = [...(replies||[])].reverse(); // oldest first
+    let state = 'Pending', cumExit = 0, currentSL = null, lastPrice = null, holding = null, actualEntry = null;
+    let editedEntryMode = null, editedEntry = null, editedCandleTimeframe = null;
+    for (const r of sorted) {
+        const p = parseEquityFollowUp(r.content || '');
+        if (p.type === 'triggered') { state = 'Active'; lastPrice = p.price; actualEntry = p.price; }
+        else if (p.type === 'sl_revised') { currentSL = p.price; }
+        else if (p.type === 'exit') {
+            const pct = Math.min(p.exitPct || 0, 100 - cumExit);
+            if (pct > 0) { cumExit += pct; lastPrice = p.price; }
+            if (cumExit >= 100 && state !== 'Cancelled') { state = 'Closed'; break; }
+        }
+        else if (p.type === 'holdtype') { holding = p.holding; }
+        else if (p.type === 'cancelled') { state = 'Cancelled'; }
+        else if (p.type === 'closed') { state = 'Closed'; if (p.price != null) lastPrice = p.price; }
+        else if (p.type === 'cmp_update') { lastPrice = p.price; }
+        else if (p.type === 'not_traded') { state = 'Not Traded'; }
+        else if (p.type === 'edit_entry' && state === 'Pending') { editedEntryMode = p.entryMode; editedEntry = p.price; editedCandleTimeframe = p.candleTimeframe; }
+    }
+    return { state, cumExit, currentSL, lastPrice, holding, actualEntry, editedEntryMode, editedEntry, editedCandleTimeframe };
+  }
+
+  function getEquityCurrentEntryFields(f, state) {
+    return {
+        entryMode: state.editedEntryMode != null ? state.editedEntryMode : f.entryMode,
+        entry: state.editedEntry != null ? state.editedEntry : f.entry,
+        candleTimeframe: state.editedCandleTimeframe != null ? state.editedCandleTimeframe : f.candleTimeframe
+    };
+  }
+
+  function getEquityWeightedExitPrice(replies) {
+    const sorted = [...(replies||[])].reverse(); // oldest first
+    let totalPct = 0, weightedSum = 0;
+    for (const r of sorted) {
+        const p = parseEquityFollowUp(r.content || '');
+        if (p.type !== 'exit' || !(p.exitPct > 0) || !(p.price > 0)) continue;
+        const pct = Math.min(p.exitPct, 100 - totalPct); // BRD §6.5: cumulative exits cannot exceed 100%
+        if (pct <= 0) continue;
+        weightedSum += p.price * pct;
+        totalPct += pct;
+        if (totalPct >= 100) break;
+    }
+    return { price: totalPct > 0 ? Math.round(weightedSum / totalPct * 100) / 100 : null, totalPct };
+  }
+
+  function getEquityEffectivePrice(state, weightedExit) {
+    if (weightedExit.totalPct >= 100) return weightedExit.price;
+    if (weightedExit.totalPct > 0) {
+        if (state.lastPrice == null) return null;
+        const remainderPct = 100 - weightedExit.totalPct;
+        const blended = (weightedExit.price * weightedExit.totalPct + state.lastPrice * remainderPct) / 100;
+        return Math.round(blended * 100) / 100;
+    }
+    return state.lastPrice;
+  }
+
+  const EQUITY_PNL_BASELINE_QTY = 200;
+  function getEquityPnl(f, state, weightedExit) {
+    if (state.actualEntry == null) return null;
+    const refPrice = getEquityEffectivePrice(state, weightedExit);
+    if (refPrice == null) return null;
+    const dirMult = f.action === 'SELL' ? -1 : 1;
+    const pnlPts = Math.round((refPrice - state.actualEntry) * dirMult * 100) / 100;
+    const pnlRs = Math.round(pnlPts * EQUITY_PNL_BASELINE_QTY);
+    const pnlPct = state.actualEntry ? Math.round((pnlPts / state.actualEntry) * 1000) / 10 : 0;
+    return { pnlPts, pnlRs, pnlPct, isFinal: state.state === 'Closed' };
+  }
+
+  function getEquityTargetsAchieved(f, replies) {
+    const dirMult = f.action === 'SELL' ? -1 : 1;
+    const exitPrices = [];
+    [...(replies || [])].reverse().forEach(r => {
+        const p = parseEquityFollowUp(r.content || '');
+        if (p.type === 'exit' && p.price > 0) exitPrices.push(p.price);
+    });
+    const achieved = {};
+    Object.entries(f.targets || {}).forEach(([k, tgt]) => {
+        achieved[k] = exitPrices.some(price => (price - tgt) * dirMult >= 0);
+    });
+    return achieved;
+  }
+
+  function getEquityTimeline(post, f, replies) {
+    const events = [{ label: 'Trade Published', detail: `${f.action || ''} ${_escHtml(f.stock || '')} · ${_escHtml(f.entryMode || '')} ₹${f.entry ?? '—'}`, time: post.sent_at || post.created_at }];
+    let runningMode = f.entryMode, runningEntry = f.entry, runningCandleTf = f.candleTimeframe, hasTriggered = false;
+    [...(replies || [])].reverse().forEach(r => {
+        const p = parseEquityFollowUp(r.content || '');
+        const time = r.sent_at || r.created_at;
+        if (p.type === 'triggered') { events.push({ label: 'Entry Triggered', detail: `at ₹${p.price}`, time }); hasTriggered = true; }
+        else if (p.type === 'sl_revised') events.push({ label: 'Stop Loss Revised', detail: `to ₹${p.price}`, time });
+        else if (p.type === 'exit') events.push({ label: 'Exit Recorded', detail: `${p.exitPct}% at ₹${p.price}${p.exitLabel ? ' — ' + _escHtml(p.exitLabel) : ''}`, time });
+        else if (p.type === 'holdtype') events.push({ label: 'Holding Type Changed', detail: `to ${_escHtml(p.holding)}`, time });
+        else if (p.type === 'cancelled') events.push({ label: 'Trade Cancelled', detail: _escHtml(p.reasonCode || ''), time });
+        else if (p.type === 'closed') events.push({ label: 'Trade Closed', detail: `${_escHtml(p.reasonCode || '')} · final ₹${p.price}`, time });
+        else if (p.type === 'not_traded') events.push({ label: 'Marked Not Traded / Skipped', detail: '', time });
+        else if (p.type === 'edit_entry' && !hasTriggered) {
+            const tfChanged = p.candleTimeframe !== runningCandleTf;
+            events.push({ label: 'Entry Details Revised', detail: `${_escHtml(runningMode || '—')} ₹${runningEntry ?? '—'}${tfChanged ? ' (' + _escHtml(runningCandleTf || 'no timeframe') + ')' : ''} → ${_escHtml(p.entryMode || '—')} ₹${p.price}${tfChanged ? ' (' + _escHtml(p.candleTimeframe || 'no timeframe') + ')' : ''}`, time });
+            runningMode = p.entryMode; runningEntry = p.price; runningCandleTf = p.candleTimeframe;
+        }
+        // cmp_update intentionally excluded — display-only, not a business event
+    });
+    return events;
+  }
+
   return {
     parseFollowUpContent,
     extractTradeAlertFields,
@@ -424,7 +540,15 @@
     redactPostContent,
     isEquityTradePost,
     extractEquityTradeFields,
-    parseEquityFollowUp
+    parseEquityFollowUp,
+    getEquityTradeState,
+    getEquityCurrentEntryFields,
+    getEquityWeightedExitPrice,
+    getEquityEffectivePrice,
+    getEquityPnl,
+    getEquityTargetsAchieved,
+    getEquityTimeline,
+    EQUITY_PNL_BASELINE_QTY
   };
 });
 
