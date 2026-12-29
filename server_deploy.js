@@ -5953,7 +5953,20 @@ const server = http.createServer(async (req, res) => {
   if (req.method === 'GET' && urlPath === '/equity-cmp-lookup') {
     if (_DISABLE_EQUITY_CMP_LOOKUP) { _send503('/equity-cmp-lookup', res); return; }
     const _eclKey = req.headers['x-t2s-secret'];
-    if (!_executeSecretValid(_eclKey)) {
+    // checkpoint equitycash_cmp_lookup_uat_auth_fix (2026-12-29) — corrected after live testing:
+    // admin_uat.html's saved token comes from /uat-admin-verify-pin (checkpoint uat_admin_login,
+    // 2026-11-10), a SEPARATE pass stored in uat_auth_tokens — it was never issued by
+    // _issueAdminToken and _executeSecretValid alone can never accept it. This endpoint now also
+    // accepts a valid UAT admin pass (_uatValidateAdminPass, the same check /uat-admin-sb already
+    // uses), narrowly for THIS endpoint only — no other _executeSecretValid-gated route is
+    // affected, and _uatValidateAdminPass/_executeSecretValid themselves are unmodified. The fast,
+    // in-memory check runs first; the DB-backed UAT check only runs when that fails, so a genuine
+    // Production admin token or the master secret never pays for a UAT DB round-trip.
+    let _eclAuthed = _executeSecretValid(_eclKey);
+    if (!_eclAuthed) {
+      try { _eclAuthed = !!(await _uatValidateAdminPass(_eclKey)); } catch(e) { _eclAuthed = false; }
+    }
+    if (!_eclAuthed) {
       res.writeHead(401, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
       return res.end(JSON.stringify({ ok: false, error: 'Unauthorized' }));
     }
