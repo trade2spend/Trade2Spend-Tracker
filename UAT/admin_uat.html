@@ -575,6 +575,17 @@ body{background:var(--bg);min-height:100vh;}
 <div id="tab-trade">
 <div class="page" style="margin-top:12px;">
 
+<!-- checkpoint admin_placement_correction (2026-12-29): BRD §9 scopes Create/Manage Trade to
+the Admin PWA. The Equity/Cash workflow was originally built only inside UAT/uat.html (Step 25);
+this sub-tab toggle + the #equity-admin-subtab block below bring it into this app too, reusing
+the shared state/P&L/timeline logic from trade_unlock_shared.js. UAT/uat.html's own Equity/Cash
+UI is left in place, not removed (see the implementation report for why). -->
+<div style="display:flex;gap:6px;margin-bottom:12px;">
+  <button id="trade-subtab-options-btn" onclick="selectTradeAdminSubtab('options')" style="flex:1;padding:9px;border-radius:var(--radius);border:1px solid var(--border2);background:var(--text);color:#fff;font-weight:700;font-size:13px;cursor:pointer;font-family:'Space Grotesk',sans-serif;">Options</button>
+  <button id="trade-subtab-equity-btn" onclick="selectTradeAdminSubtab('equity')" style="flex:1;padding:9px;border-radius:var(--radius);border:1px solid var(--border2);background:var(--bg3);color:var(--muted2);font-weight:700;font-size:13px;cursor:pointer;font-family:'Space Grotesk',sans-serif;">Equity/Cash</button>
+</div>
+
+<div id="options-admin-subtab">
   <div class="card">
     <div class="card-title"><span class="card-title-dot"></span>Instrument</div>
     <div class="grid2" style="margin-bottom:10px;">
@@ -765,6 +776,126 @@ body{background:var(--bg);min-height:100vh;}
   <!-- Send Follow-up button hidden — T2S-PROD-20260717-001: disabled temporarily, re-enable when needed -->
   <div id="fu-status" style="font-size:12px;margin-top:8px;text-align:center;display:none;"></div>
 </div>
+</div>
+<!-- /options-admin-subtab -->
+
+<!-- checkpoint admin_placement_correction (2026-12-29): Equity/Cash Admin — A1 (dashboard),
+A2 (create), A3 (manage). Writes go through this app's OWN sbPost/sbFetch (the /uat-admin-sb
+door, admin-pass authenticated) — confirmed compatible with the live _UAT_ADMIN_RULES.posts
+server rule (trade_alert/follow_up, audience 'all', no server change needed). Reads/parses reuse
+the exact same shared functions UAT/uat.html uses, from trade_unlock_shared.js. -->
+<div id="equity-admin-subtab" style="display:none;">
+  <div class="card">
+    <div class="card-title"><span class="card-title-dot"></span>Equity/Cash Trades</div>
+    <div style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap;">
+      <button class="eq-adm-pill on" onclick="renderEquityAdminList('All')" data-f="All" style="padding:6px 13px;border-radius:14px;border:1px solid var(--border2);background:var(--text);color:#fff;font-weight:700;font-size:12px;cursor:pointer;font-family:'Space Grotesk',sans-serif;">All</button>
+      <button class="eq-adm-pill" onclick="renderEquityAdminList('Active')" data-f="Active" style="padding:6px 13px;border-radius:14px;border:1px solid var(--border2);background:var(--bg3);color:var(--muted2);font-weight:700;font-size:12px;cursor:pointer;font-family:'Space Grotesk',sans-serif;">Active</button>
+      <button class="eq-adm-pill" onclick="renderEquityAdminList('Pending')" data-f="Pending" style="padding:6px 13px;border-radius:14px;border:1px solid var(--border2);background:var(--bg3);color:var(--muted2);font-weight:700;font-size:12px;cursor:pointer;font-family:'Space Grotesk',sans-serif;">Pending</button>
+      <button class="eq-adm-pill" onclick="renderEquityAdminList('Closed')" data-f="Closed" style="padding:6px 13px;border-radius:14px;border:1px solid var(--border2);background:var(--bg3);color:var(--muted2);font-weight:700;font-size:12px;cursor:pointer;font-family:'Space Grotesk',sans-serif;">Closed</button>
+      <button onclick="toggleEquityAdminCreateBox()" style="margin-left:auto;padding:6px 13px;border-radius:14px;border:none;background:#4a2a78;color:#fff;font-weight:700;font-size:12px;cursor:pointer;font-family:'Space Grotesk',sans-serif;">＋ Create New Trade</button>
+    </div>
+    <div id="eq-admin-list-container"><div style="text-align:center;padding:24px;color:var(--muted);font-size:13px;">Loading…</div></div>
+  </div>
+
+  <!-- A2 — Create Trade -->
+  <div class="card" id="eq-admin-create-box" style="display:none;">
+    <div class="card-title"><span class="card-title-dot"></span>Create Equity/Cash Trade</div>
+    <div class="grid2" style="margin-bottom:10px;">
+      <div class="field">
+        <div class="field-label">Stock</div>
+        <select id="eqa-stock" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;color:var(--text);background:var(--bg2);outline:none;">
+          <option value="">Select stock…</option>
+          <option>RELIANCE</option><option>TCS</option><option>INFY</option><option>HDFCBANK</option>
+          <option>ICICIBANK</option><option>SBIN</option><option>ITC</option><option>LT</option>
+          <option>AXISBANK</option><option>KOTAKBANK</option><option>BHARTIARTL</option><option>HINDUNILVR</option>
+          <option>BAJFINANCE</option><option>MARUTI</option><option>SUNPHARMA</option><option>TITAN</option>
+          <option>ASIANPAINT</option><option>WIPRO</option><option>ULTRACEMCO</option><option>NESTLEIND</option>
+          <option>ADANIENT</option><option>ADANIPORTS</option><option>TATAMOTORS</option><option>TATASTEEL</option>
+          <option>JSWSTEEL</option><option>M&M</option><option>POWERGRID</option><option>NTPC</option>
+          <option>ONGC</option><option>COALINDIA</option><option>HCLTECH</option><option>TECHM</option>
+          <option>DRREDDY</option><option>CIPLA</option><option>DIVISLAB</option><option>BRITANNIA</option>
+          <option>HEROMOTOCO</option><option>BAJAJ-AUTO</option><option>EICHERMOT</option><option>GRASIM</option>
+          <option>UPL</option><option>INDUSINDBK</option><option>BAJAJFINSV</option><option>APOLLOHOSP</option>
+          <option>HINDALCO</option><option>SBILIFE</option><option>HDFCLIFE</option><option>SHREECEM</option>
+        </select>
+      </div>
+      <div class="field">
+        <div class="field-label">Action</div>
+        <div style="display:flex;gap:4px;">
+          <button id="eqa-buy-btn" onclick="selectEqaAction('BUY')" style="flex:1;padding:9px;border-radius:var(--radius-sm);border:1px solid var(--greenborder);background:var(--greenbg);color:var(--green);font-weight:700;font-size:13px;cursor:pointer;font-family:'Space Grotesk',sans-serif;">BUY</button>
+          <button id="eqa-sell-btn" onclick="selectEqaAction('SELL')" style="flex:1;padding:9px;border-radius:var(--radius-sm);border:1px solid var(--border2);background:var(--bg2);color:var(--muted2);font-weight:700;font-size:13px;cursor:pointer;font-family:'Space Grotesk',sans-serif;">SELL</button>
+        </div>
+      </div>
+    </div>
+    <div class="grid2" style="margin-bottom:10px;">
+      <div class="field">
+        <div class="field-label">Entry Mode</div>
+        <select id="eqa-entry-mode" onchange="document.getElementById('eqa-candle-row').style.display=this.value==='Candle-based'?'grid':'none';" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;color:var(--text);background:var(--bg2);outline:none;">
+          <option value="Above">Above</option><option value="Below">Below</option>
+          <option value="Crosses Above">Crosses Above</option><option value="Crosses Below">Crosses Below</option>
+          <option value="Candle-based">Candle-based</option>
+        </select>
+      </div>
+      <div class="field">
+        <div class="field-label">Entry Price ₹</div>
+        <input type="number" id="eqa-entry" step="0.05" placeholder="e.g. 1280" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;outline:none;box-sizing:border-box;">
+      </div>
+    </div>
+    <div class="grid2" id="eqa-candle-row" style="display:none;margin-bottom:10px;">
+      <div class="field">
+        <div class="field-label">Candle Timeframe</div>
+        <select id="eqa-candle-tf" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;color:var(--text);background:var(--bg2);outline:none;">
+          <option value="5m">5 min</option><option value="15m">15 min</option><option value="30m">30 min</option>
+          <option value="Daily">Daily</option><option value="Weekly">Weekly</option>
+        </select>
+      </div>
+      <div></div>
+    </div>
+    <div class="grid2" style="margin-bottom:10px;">
+      <div class="field">
+        <div class="field-label">Publication CMP ₹ *</div>
+        <input type="number" id="eqa-pub-cmp" step="0.05" placeholder="CMP right now" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;outline:none;box-sizing:border-box;">
+      </div>
+      <div class="field">
+        <div class="field-label">SL ₹</div>
+        <input type="number" id="eqa-sl" step="0.05" placeholder="e.g. 1250" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;outline:none;box-sizing:border-box;">
+      </div>
+    </div>
+    <div class="grid2" style="margin-bottom:10px;">
+      <div class="field">
+        <div class="field-label">T1 (opt.)</div>
+        <input type="number" id="eqa-t1" step="0.05" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;outline:none;box-sizing:border-box;">
+      </div>
+      <div class="field">
+        <div class="field-label">T2 (opt.)</div>
+        <input type="number" id="eqa-t2" step="0.05" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;outline:none;box-sizing:border-box;">
+      </div>
+    </div>
+    <div class="grid2" style="margin-bottom:10px;">
+      <div class="field">
+        <div class="field-label">Holding</div>
+        <select id="eqa-holding" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;color:var(--text);background:var(--bg2);outline:none;">
+          <option value="Overnight">Overnight</option><option value="Intraday">Intraday</option>
+        </select>
+      </div>
+      <div></div>
+    </div>
+    <div class="field" style="margin-bottom:10px;">
+      <div class="field-label">Reason (optional)</div>
+      <textarea id="eqa-reason" style="width:100%;background:var(--bg3);border:0.5px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-size:13px;padding:10px;outline:none;resize:none;min-height:55px;font-family:'Space Grotesk',sans-serif;"></textarea>
+    </div>
+    <div style="display:flex;gap:8px;">
+      <button onclick="toggleEquityAdminCreateBox()" style="flex:1;padding:11px;border-radius:var(--radius);border:1px solid var(--border2);background:var(--bg2);color:var(--muted2);font-weight:700;font-size:13px;cursor:pointer;font-family:'Space Grotesk',sans-serif;">Cancel</button>
+      <button id="eqa-create-send-btn" onclick="submitEquityAdminCreate()" style="flex:1;padding:11px;border-radius:var(--radius);border:none;background:#4a2a78;color:#fff;font-weight:700;font-size:13px;cursor:pointer;font-family:'Space Grotesk',sans-serif;">Publish Trade →</button>
+    </div>
+  </div>
+
+  <!-- A3 — Manage Trade (shown when a list row is tapped) -->
+  <div class="card" id="eq-admin-detail-box" style="display:none;">
+    <div id="eq-admin-detail-content"></div>
+  </div>
+</div>
+<!-- /equity-admin-subtab -->
 </div>
 
 <!-- GENERAL TAB -->
@@ -6617,6 +6748,555 @@ async function writeBackup(newPost) {
     body: JSON.stringify(newPost)
   });
   if (!res.ok) throw new Error((await res.json().catch(()=>({}))).error || 'Backup failed');
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// EQUITY/CASH ADMIN — A1/A2/A3 (checkpoint admin_placement_correction, 2026-12-29)
+// BRD §9 scopes Create/Manage Trade to the Admin PWA; this brings that workflow here.
+// All data logic (state machine, P&L, timeline, targets-achieved) is imported from
+// window.T2SUnlock (UAT/trade_unlock_shared.js) — the SAME functions UAT/uat.html uses,
+// not a second copy. Only the rendering (this app's own CSS/layout) and the posting
+// mechanism (this app's own sbPost/sbFetch, the admin-pass-authenticated /uat-admin-sb
+// door — confirmed compatible with the live _UAT_ADMIN_RULES.posts rule, no server change)
+// are new. Marker formats, validation rules and lifecycle logic are unchanged from
+// UAT/uat.html's own Equity/Cash implementation (Steps 25/26) — reused verbatim.
+// ══════════════════════════════════════════════════════════════════════════
+
+function sanitizeHtml(str) {
+  return String(str == null ? '' : str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function formatEqAdminTime(ts) {
+  return new Date(ts).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', day:'numeric', month:'short', hour:'2-digit', minute:'2-digit', hour12:true });
+}
+
+let _eqAdmPosts = [], _eqAdmReplyMap = {}, _eqAdmFilter = 'All', _eqAdmOrderedIds = [], _eqaAction = 'BUY';
+const _eqAdmPostCache = {}, _eqAdmReplyCache = {};
+
+function selectTradeAdminSubtab(which) {
+  const optBtn = document.getElementById('trade-subtab-options-btn');
+  const eqBtn  = document.getElementById('trade-subtab-equity-btn');
+  const optDiv = document.getElementById('options-admin-subtab');
+  const eqDiv  = document.getElementById('equity-admin-subtab');
+  const isOptions = which === 'options';
+  if (optDiv) optDiv.style.display = isOptions ? '' : 'none';
+  if (eqDiv)  eqDiv.style.display  = isOptions ? 'none' : '';
+  [[optBtn,isOptions],[eqBtn,!isOptions]].forEach(([btn,on]) => {
+    if (!btn) return;
+    btn.style.background = on ? 'var(--text)' : 'var(--bg3)';
+    btn.style.color = on ? '#fff' : 'var(--muted2)';
+  });
+  if (!isOptions) fetchEquityAdminList();
+}
+
+async function fetchEquityAdminList() {
+  const container = document.getElementById('eq-admin-list-container');
+  if (!container) return;
+  try {
+    const [posts, allReplies] = await Promise.all([
+      sbFetch('posts?is_deleted=eq.false&post_type=eq.trade_alert&parent_id=is.null&order=sent_at.desc&limit=200', { method: 'GET' }),
+      sbFetch('posts?is_deleted=eq.false&parent_id=not.is.null&order=sent_at.desc&limit=1000', { method: 'GET' })
+    ]);
+    const { isEquityTradePost } = window.T2SUnlock;
+    _eqAdmPosts = posts.filter(p => isEquityTradePost(p.content));
+    _eqAdmReplyMap = {};
+    allReplies.forEach(r => { if (!_eqAdmReplyMap[r.parent_id]) _eqAdmReplyMap[r.parent_id] = []; _eqAdmReplyMap[r.parent_id].push(r); });
+    _eqAdmOrderedIds = _eqAdmPosts.map(p => p.id);
+    _eqAdmPosts.forEach(p => { _eqAdmPostCache[p.id] = p; _eqAdmReplyCache[p.id] = _eqAdmReplyMap[p.id] || []; });
+    renderEquityAdminList(_eqAdmFilter);
+  } catch (e) {
+    console.error('fetchEquityAdminList failed:', e);
+    container.innerHTML = '<div style="text-align:center;padding:20px;color:var(--muted);font-size:13px;">Could not load Equity/Cash trades.</div>';
+  }
+}
+
+// BRD §10.1 / A1 — Excel-style table, frozen stock column, horizontal scroll, grouped by
+// status (Pending/Active/Closed/Cancelled/Not Traded), Status/P&L near stock, Action at the
+// far right (A1's own spec — unlike M1, this is the admin dashboard, Action column expected).
+function renderEquityAdminList(filter) {
+  if (filter) _eqAdmFilter = filter;
+  document.querySelectorAll('.eq-adm-pill').forEach(btn => {
+    const on = btn.dataset.f === _eqAdmFilter;
+    btn.style.background = on ? 'var(--text)' : 'var(--bg3)';
+    btn.style.color = on ? '#fff' : 'var(--muted2)';
+  });
+  const container = document.getElementById('eq-admin-list-container');
+  if (!container) return;
+  const { extractEquityTradeFields, getEquityTradeState, getEquityWeightedExitPrice, getEquityPnl, getEquityCurrentEntryFields } = window.T2SUnlock;
+  if (!_eqAdmPosts.length) {
+    container.innerHTML = '<div style="text-align:center;padding:24px;color:var(--muted);font-size:13px;">No Equity/Cash trades yet.</div>';
+    return;
+  }
+  const groups = { Pending: [], Active: [], Closed: [], Cancelled: [], 'Not Traded': [] };
+  _eqAdmPosts.forEach(p => {
+    const f = extractEquityTradeFields(p.content);
+    const st = getEquityTradeState(_eqAdmReplyMap[p.id] || []);
+    (groups[st.state] || groups.Pending).push({ post: p, f, st });
+  });
+  let order = ['Pending', 'Active', 'Closed', 'Cancelled', 'Not Traded'];
+  if (_eqAdmFilter !== 'All') order = _eqAdmFilter === 'Closed' ? ['Closed', 'Cancelled', 'Not Traded'] : [_eqAdmFilter];
+  let html = '<div style="overflow-x:auto;-webkit-overflow-scrolling:touch;border:1px solid var(--border2);border-radius:var(--radius);"><table style="border-collapse:collapse;width:100%;min-width:680px;font-size:12.5px;">';
+  html += `<thead><tr style="background:var(--bg3);">
+    <th style="position:sticky;left:0;z-index:2;background:var(--bg3);padding:8px 10px;text-align:left;white-space:nowrap;">Stock</th>
+    <th style="padding:8px 10px;text-align:left;white-space:nowrap;">Status / P&amp;L</th>
+    <th style="padding:8px 10px;text-align:left;white-space:nowrap;">Entry Condition</th>
+    <th style="padding:8px 10px;text-align:left;white-space:nowrap;">Posted At</th>
+    <th style="padding:8px 10px;text-align:left;white-space:nowrap;">CMP</th>
+    <th style="padding:8px 10px;text-align:left;white-space:nowrap;">Current SL</th>
+    <th style="padding:8px 10px;text-align:left;white-space:nowrap;">T1 / T2</th>
+    <th style="padding:8px 10px;text-align:right;white-space:nowrap;">Action</th>
+  </tr></thead><tbody>`;
+  order.forEach(groupName => {
+    const rows = groups[groupName];
+    if (!rows.length) return;
+    html += `<tr><td colspan="8" style="position:sticky;left:0;background:var(--bg4);padding:5px 10px;font-weight:700;font-size:11px;text-transform:uppercase;letter-spacing:0.04em;color:var(--muted2);">${groupName}</td></tr>`;
+    rows.forEach(({ post, f, st }) => {
+      const replies = _eqAdmReplyMap[post.id] || [];
+      const we = getEquityWeightedExitPrice(replies);
+      const pnl = getEquityPnl(f, st, we);
+      let plCell = '—';
+      if (pnl) {
+        const color = pnl.pnlPts >= 0 ? 'var(--green)' : 'var(--red)';
+        plCell = `<span style="color:${color};font-weight:600;">${pnl.pnlPts >= 0 ? '+' : ''}${pnl.pnlPts} (${pnl.pnlPts >= 0 ? '+' : ''}${pnl.pnlPct}%)</span>`;
+      }
+      const cef = getEquityCurrentEntryFields(f, st);
+      const targetsStr = Object.keys(f.targets).length ? Object.entries(f.targets).map(([k, v]) => `${k}:${v}`).join(' / ') : '—';
+      const isActionable = st.state === 'Active' || st.state === 'Pending';
+      html += `<tr style="border-top:1px solid var(--border2);">
+        <td style="position:sticky;left:0;z-index:1;background:var(--bg2);padding:8px 10px;font-weight:700;white-space:nowrap;">${sanitizeHtml(f.stock || '—')}<br><span style="font-size:11px;font-weight:500;color:${f.action === 'SELL' ? 'var(--red)' : 'var(--green)'};">${f.action || ''}</span></td>
+        <td style="padding:8px 10px;white-space:nowrap;">${st.state}${plCell !== '—' ? '<br>' + plCell : ''}</td>
+        <td style="padding:8px 10px;white-space:nowrap;">${sanitizeHtml(cef.entryMode || '—')} ₹${cef.entry ?? '—'}</td>
+        <td style="padding:8px 10px;white-space:nowrap;">${formatEqAdminTime(post.sent_at || post.created_at)}</td>
+        <td style="padding:8px 10px;white-space:nowrap;">${st.lastPrice != null ? '₹' + st.lastPrice : '—'}</td>
+        <td style="padding:8px 10px;white-space:nowrap;">${st.currentSL != null ? '₹' + st.currentSL : (f.sl != null ? '₹' + f.sl : '—')}</td>
+        <td style="padding:8px 10px;white-space:nowrap;">${targetsStr}</td>
+        <td style="padding:8px 10px;text-align:right;white-space:nowrap;"><button onclick="openEquityAdminDetail('${post.id}')" style="padding:5px 11px;border-radius:7px;border:none;background:${isActionable ? '#4a2a78' : 'var(--bg3)'};color:${isActionable ? '#fff' : 'var(--muted2)'};font-weight:700;font-size:11.5px;cursor:pointer;font-family:'Space Grotesk',sans-serif;">${isActionable ? 'Manage' : 'View Details'}</button></td>
+      </tr>`;
+    });
+  });
+  html += '</tbody></table></div>';
+  container.innerHTML = html;
+}
+
+function selectEqaAction(action) {
+  _eqaAction = action;
+  const buyBtn = document.getElementById('eqa-buy-btn'), sellBtn = document.getElementById('eqa-sell-btn');
+  if (action === 'BUY') {
+    if (buyBtn) { buyBtn.style.background = 'var(--greenbg)'; buyBtn.style.color = 'var(--green)'; buyBtn.style.borderColor = 'var(--greenborder)'; }
+    if (sellBtn) { sellBtn.style.background = 'var(--bg2)'; sellBtn.style.color = 'var(--muted2)'; sellBtn.style.borderColor = 'var(--border2)'; }
+  } else {
+    if (sellBtn) { sellBtn.style.background = 'var(--redbg)'; sellBtn.style.color = 'var(--red)'; sellBtn.style.borderColor = 'var(--redborder)'; }
+    if (buyBtn) { buyBtn.style.background = 'var(--bg2)'; buyBtn.style.color = 'var(--muted2)'; buyBtn.style.borderColor = 'var(--border2)'; }
+  }
+}
+
+function toggleEquityAdminCreateBox() {
+  const box = document.getElementById('eq-admin-create-box');
+  if (box) box.style.display = box.style.display === 'none' ? 'block' : 'none';
+}
+
+// Same validation as UAT/uat.html's sendNewEquityAlert() (BRD §6.1/§6.3), unchanged — only the
+// posting call differs (sbPost, this app's own admin-authenticated door, not the member door).
+async function submitEquityAdminCreate() {
+  const stock   = (document.getElementById('eqa-stock').value || '').trim().toUpperCase();
+  const mode    = document.getElementById('eqa-entry-mode').value;
+  const entry   = parseFloat(document.getElementById('eqa-entry').value);
+  const pubCmp  = parseFloat(document.getElementById('eqa-pub-cmp').value);
+  const sl      = parseFloat(document.getElementById('eqa-sl').value);
+  const t1Raw   = (document.getElementById('eqa-t1').value || '').trim();
+  const t2Raw   = (document.getElementById('eqa-t2').value || '').trim();
+  const t1 = t1Raw ? parseFloat(t1Raw) : null, t2 = t2Raw ? parseFloat(t2Raw) : null;
+  const holding = document.getElementById('eqa-holding').value;
+  const reason  = (document.getElementById('eqa-reason').value || '').trim();
+  const isCandle = mode === 'Candle-based';
+  const candleTf = isCandle ? document.getElementById('eqa-candle-tf').value : '';
+
+  if (!stock) { alert('Select a stock.'); return; }
+  if (!(entry > 0)) { alert('Enter a valid, positive entry price.'); return; }
+  if (!(pubCmp > 0)) { alert('Enter the current market price (Publication CMP). BRD §6.1: required when no live market data feed is available.'); return; }
+  if (!(sl > 0)) { alert('Enter a valid, positive Stop Loss.'); return; }
+  if (t1Raw && !(t1 > 0)) { alert('T1 must be a valid, positive price.'); return; }
+  if (t2Raw && !(t2 > 0)) { alert('T2 must be a valid, positive price.'); return; }
+  if (t2Raw && !t1Raw) { alert('T2 requires T1.'); return; }
+  if (!isCandle && (mode === 'Above' || mode === 'Crosses Above') && pubCmp >= entry) { alert(`Entry condition already satisfied: CMP ₹${pubCmp} is already at/above the entry ₹${entry}.`); return; }
+  if (!isCandle && (mode === 'Below' || mode === 'Crosses Below') && pubCmp <= entry) { alert(`Entry condition already satisfied: CMP ₹${pubCmp} is already at/below the entry ₹${entry}.`); return; }
+  if (_eqaAction === 'BUY') {
+    if (!(sl < entry)) { alert('For a BUY, Stop Loss must be below the entry price.'); return; }
+    if (t1Raw && !(t1 > entry)) { alert('For a BUY, T1 must be above the entry price.'); return; }
+    if (t2Raw && !(t2 > t1)) { alert('For a BUY, T2 must be above T1.'); return; }
+  } else {
+    if (!(sl > entry)) { alert('For a SELL, Stop Loss must be above the entry price.'); return; }
+    if (t1Raw && !(t1 < entry)) { alert('For a SELL, T1 must be below the entry price.'); return; }
+    if (t2Raw && !(t2 < t1)) { alert('For a SELL, T2 must be below T1.'); return; }
+  }
+
+  const targets = [];
+  if (t1Raw) targets.push(`T1=${t1}`);
+  if (t2Raw) targets.push(`T2=${t2}`);
+  let content = `[EQUITY_TRADE]\nStock: ${stock}\nAction: ${_eqaAction}\nEntry Mode: ${mode}\nEntry Price: ${entry}\nSL: ${sl}`;
+  if (targets.length) content += `\nTargets: ${targets.join(',')}`;
+  if (isCandle) content += `\nCandle Timeframe: ${candleTf}`;
+  content += `\nHolding: ${holding}\nPublication CMP: ${pubCmp}`;
+  if (reason) content += `\nReason: ${reason}`;
+
+  const btn = document.getElementById('eqa-create-send-btn');
+  btn.disabled = true; btn.textContent = 'Publishing...';
+  try {
+    await sbPost('posts', { content, post_type: 'trade_alert', audience: 'all', allow_sharing: true, is_deleted: false, sent_at: new Date().toISOString() });
+    ['eqa-stock','eqa-entry','eqa-pub-cmp','eqa-sl','eqa-t1','eqa-t2','eqa-reason'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+    document.getElementById('eqa-entry-mode').value = 'Above';
+    document.getElementById('eqa-candle-row').style.display = 'none';
+    selectEqaAction('BUY');
+    toggleEquityAdminCreateBox();
+    fetchEquityAdminList();
+  } catch (e) {
+    console.error('Equity admin create failed:', e);
+    alert('Failed to publish. Check connection.');
+  } finally {
+    btn.disabled = false; btn.textContent = 'Publish Trade →';
+  }
+}
+
+const EQ_ADM_CANCEL_REASONS = ['Price moved in the opposite direction', 'Price crossed our Stop Loss before entry', 'Stock no longer moving as expected', 'Market conditions changed', 'Another stock looks better', 'I no longer want to take this trade', 'Other'];
+const EQ_ADM_CLOSE_REASONS = ['Booked profit', 'Price moving opposite direction', 'Stock not moving as expected', 'Market conditions changed', 'Profit good enough—not waiting', 'Want to limit further loss', 'Another opportunity looks better', 'Closing for safety', 'Other'];
+function buildEqAdmReasonSelectHtml(postId, kind) {
+  const reasons = kind === 'cancel' ? EQ_ADM_CANCEL_REASONS : EQ_ADM_CLOSE_REASONS;
+  const opts = reasons.map(r => `<option value="${sanitizeHtml(r)}">${sanitizeHtml(r)}</option>`).join('');
+  return `<select id="eqadm-${kind}-reason-${postId}" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:13px;font-family:'Space Grotesk',sans-serif;color:var(--text);background:var(--bg2);outline:none;">${opts}</select>`;
+}
+
+// A3 — Manage Trade. Same lifecycle actions, same validation, same markers as
+// UAT/uat.html's openEquityTradeDetail() (Steps 25 Slice 2/3, Step 26) — ported, not redesigned.
+function openEquityAdminDetail(postId) {
+  const post = _eqAdmPostCache[postId];
+  if (!post) return;
+  const replies = _eqAdmReplyCache[postId] || [];
+  const { extractEquityTradeFields, getEquityTradeState, getEquityWeightedExitPrice, getEquityPnl, getEquityTargetsAchieved, getEquityCurrentEntryFields } = window.T2SUnlock;
+  const f = extractEquityTradeFields(post.content);
+  const st = getEquityTradeState(replies);
+  const we = getEquityWeightedExitPrice(replies);
+  const pnl = getEquityPnl(f, st, we);
+  const achieved = getEquityTargetsAchieved(f, replies);
+  const cef = getEquityCurrentEntryFields(f, st);
+
+  const idx = _eqAdmOrderedIds.indexOf(postId);
+  const prevId = idx > 0 ? _eqAdmOrderedIds[idx - 1] : null;
+  const nextId = idx >= 0 && idx < _eqAdmOrderedIds.length - 1 ? _eqAdmOrderedIds[idx + 1] : null;
+
+  let html = `<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+    <button onclick="${prevId ? `openEquityAdminDetail('${prevId}')` : ''}" ${prevId ? '' : 'disabled'} style="background:none;border:none;font-size:15px;color:${prevId ? '#4a2a78' : 'var(--muted)'};cursor:${prevId ? 'pointer' : 'default'};">‹ Prev</button>
+    <button onclick="closeEquityAdminDetail()" style="background:none;border:none;font-size:13px;color:var(--muted2);cursor:pointer;font-weight:600;">✕ Close</button>
+    <button onclick="${nextId ? `openEquityAdminDetail('${nextId}')` : ''}" ${nextId ? '' : 'disabled'} style="background:none;border:none;font-size:15px;color:${nextId ? '#4a2a78' : 'var(--muted)'};cursor:${nextId ? 'pointer' : 'default'};">Next ›</button>
+  </div>`;
+  html += `<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
+    <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:10px;background:${f.action === 'SELL' ? 'var(--redbg)' : 'var(--greenbg)'};color:${f.action === 'SELL' ? 'var(--red)' : 'var(--green)'};">${f.action || ''}</span>
+    <span style="font-size:16px;font-weight:700;">${sanitizeHtml(f.stock || '—')}</span>
+    <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:10px;background:var(--bg3);color:var(--muted2);">${st.state}</span>
+  </div>`;
+
+  html += '<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">';
+  html += `<div style="background:var(--bg3);border-radius:8px;padding:8px 10px;"><div style="font-size:10px;color:var(--muted);font-weight:700;text-transform:uppercase;">Trigger Price</div><div style="font-weight:700;font-size:14px;">${sanitizeHtml(cef.entryMode || '')} ₹${cef.entry ?? '—'}</div></div>`;
+  html += `<div style="background:var(--bg3);border-radius:8px;padding:8px 10px;"><div style="font-size:10px;color:var(--muted);font-weight:700;text-transform:uppercase;">Actual Entry</div><div style="font-weight:700;font-size:14px;">${st.actualEntry != null ? '₹' + st.actualEntry : '— (not yet triggered)'}</div></div>`;
+  html += `<div style="background:var(--bg3);border-radius:8px;padding:8px 10px;"><div style="font-size:10px;color:var(--muted);font-weight:700;text-transform:uppercase;">CMP</div><div style="font-weight:700;font-size:14px;">${st.lastPrice != null ? '₹' + st.lastPrice : '—'}</div></div>`;
+  const slChanged = st.currentSL != null && st.currentSL !== f.sl;
+  html += `<div style="background:var(--bg3);border-radius:8px;padding:8px 10px;"><div style="font-size:10px;color:var(--muted);font-weight:700;text-transform:uppercase;">Current SL</div><div style="font-weight:700;font-size:14px;">${slChanged ? `<span style="text-decoration:line-through;color:var(--muted);font-weight:400;">₹${f.sl}</span> ₹${st.currentSL}` : (f.sl != null ? '₹' + f.sl : '—')}</div></div>`;
+  html += '</div>';
+
+  if (pnl) {
+    const up = pnl.pnlPts >= 0;
+    html += `<div style="background:${up ? 'var(--greenbg)' : 'var(--redbg)'};border-radius:8px;padding:10px;text-align:center;margin-bottom:10px;">
+      <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:${up ? 'var(--green)' : 'var(--red)'};">${pnl.isFinal ? 'Final' : 'Current'} Profit/Loss</div>
+      <div style="font-size:18px;font-weight:800;color:${up ? 'var(--green)' : 'var(--red)'};">${up ? '+' : ''}₹${pnl.pnlRs} (${up ? '+' : ''}${pnl.pnlPct}%)</div>
+    </div>`;
+  } else {
+    html += '<div style="background:var(--bg3);border-radius:8px;padding:10px;text-align:center;margin-bottom:10px;color:var(--muted);font-size:13px;">— (not yet triggered)</div>';
+  }
+
+  const targetEntries = Object.entries(f.targets || {});
+  html += '<div style="margin-bottom:10px;">';
+  if (!targetEntries.length) html += '<span style="display:inline-block;background:var(--bg3);color:var(--muted2);border-radius:14px;padding:4px 10px;font-size:12px;font-weight:700;">Open Target</span>';
+  else targetEntries.forEach(([k, v]) => {
+    html += `<span style="display:inline-block;background:${achieved[k] ? 'var(--greenbg)' : 'var(--bg3)'};color:${achieved[k] ? 'var(--green)' : 'var(--muted2)'};border-radius:14px;padding:4px 10px;font-size:12px;font-weight:700;margin:0 5px 5px 0;">${achieved[k] ? '✓ ' : ''}₹${v}</span>`;
+  });
+  html += '</div>';
+
+  html += '<div style="background:var(--bg3);border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:12.5px;">';
+  html += `<div style="display:flex;justify-content:space-between;padding:3px 0;"><span style="color:var(--muted);">Entry Condition</span><span style="font-weight:600;">${sanitizeHtml(cef.entryMode || '—')}</span></div>`;
+  if (cef.candleTimeframe) html += `<div style="display:flex;justify-content:space-between;padding:3px 0;"><span style="color:var(--muted);">Candle Timeframe</span><span style="font-weight:600;">${sanitizeHtml(cef.candleTimeframe)}</span></div>`;
+  html += `<div style="display:flex;justify-content:space-between;padding:3px 0;"><span style="color:var(--muted);">Holding Type</span><span style="font-weight:600;">${sanitizeHtml(st.holding || f.holding || 'Overnight')}</span></div>`;
+  html += `<div style="display:flex;justify-content:space-between;padding:3px 0;"><span style="color:var(--muted);">Initial SL</span><span style="font-weight:600;">${f.sl != null ? '₹' + f.sl : '—'}</span></div>`;
+  html += `<div style="display:flex;justify-content:space-between;padding:3px 0;"><span style="color:var(--muted);">Posted At (CMP)</span><span style="font-weight:600;">${f.publicationCmp != null ? '₹' + f.publicationCmp : '—'}</span></div>`;
+  html += `<div style="display:flex;justify-content:space-between;padding:3px 0;"><span style="color:var(--muted);">Posted At (Time)</span><span style="font-weight:600;">${formatEqAdminTime(post.sent_at || post.created_at)}</span></div>`;
+  html += '</div>';
+
+  if (f.reason) html += `<div style="background:var(--goldbg);border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:12.5px;"><div style="font-weight:700;color:var(--gold2);margin-bottom:3px;">📝 Why this trade</div><div>${sanitizeHtml(f.reason)}</div></div>`;
+
+  if (st.state === 'Active') {
+    html += `<div style="border-top:1px solid var(--border2);padding-top:10px;">
+      <div id="eqadm-exit-box-${post.id}" style="display:none;margin-bottom:8px;">
+        <div class="grid2" style="margin-bottom:6px;">
+          <input type="number" id="eqadm-exit-pct-${post.id}" placeholder="% of original" min="1" max="100" style="border:1px solid var(--border2);border-radius:7px;padding:8px;font-size:13px;font-family:'Space Grotesk',sans-serif;">
+          <input type="number" id="eqadm-exit-price-${post.id}" step="0.05" placeholder="Actual exit price ₹" style="border:1px solid var(--border2);border-radius:7px;padding:8px;font-size:13px;font-family:'Space Grotesk',sans-serif;">
+        </div>
+        <input type="text" id="eqadm-exit-label-${post.id}" placeholder="Label (optional, e.g. T1 hit)" style="width:100%;border:1px solid var(--border2);border-radius:7px;padding:8px;font-size:13px;font-family:'Space Grotesk',sans-serif;margin-bottom:6px;box-sizing:border-box;">
+        <div style="display:flex;gap:8px;">
+          <button onclick="document.getElementById('eqadm-exit-box-${post.id}').style.display='none'" style="flex:1;padding:9px;border-radius:7px;border:1px solid var(--border2);background:var(--bg2);cursor:pointer;">Cancel</button>
+          <button id="eqadm-exit-send-${post.id}" onclick="submitEquityAdminExit('${post.id}')" style="flex:1;padding:9px;border-radius:7px;border:none;background:#4a2a78;color:#fff;font-weight:700;cursor:pointer;">Record Exit →</button>
+        </div>
+      </div>
+      <div id="eqadm-cmp-box-${post.id}" style="display:none;margin-bottom:8px;">
+        <div style="display:flex;gap:6px;">
+          <input type="number" id="eqadm-cmp-price-${post.id}" step="0.05" placeholder="New CMP ₹" style="flex:1;border:1px solid var(--border2);border-radius:7px;padding:8px;font-size:13px;font-family:'Space Grotesk',sans-serif;">
+          <button onclick="submitEquityAdminCmpUpdate('${post.id}')" style="padding:8px 14px;border-radius:7px;border:none;background:#4a2a78;color:#fff;font-weight:700;cursor:pointer;">Update →</button>
+        </div>
+      </div>
+      <div id="eqadm-close-box-${post.id}" style="display:none;margin-bottom:8px;">
+        ${buildEqAdmReasonSelectHtml(post.id, 'close')}
+        <input type="number" id="eqadm-close-price-${post.id}" step="0.05" placeholder="Final exit price ₹" style="width:100%;border:1px solid var(--border2);border-radius:7px;padding:8px;font-size:13px;font-family:'Space Grotesk',sans-serif;margin:6px 0;box-sizing:border-box;">
+        <textarea id="eqadm-close-remarks-${post.id}" placeholder="Remarks (mandatory if 'Other')" style="width:100%;min-height:45px;border:1px solid var(--border2);border-radius:7px;padding:8px;font-size:13px;font-family:'Space Grotesk',sans-serif;margin-bottom:6px;box-sizing:border-box;"></textarea>
+        <div style="display:flex;gap:8px;">
+          <button onclick="document.getElementById('eqadm-close-box-${post.id}').style.display='none'" style="flex:1;padding:9px;border-radius:7px;border:1px solid var(--border2);background:var(--bg2);cursor:pointer;">Cancel</button>
+          <button id="eqadm-close-send-${post.id}" onclick="submitEquityAdminClose('${post.id}')" style="flex:1;padding:9px;border-radius:7px;border:none;background:var(--red);color:#fff;font-weight:700;cursor:pointer;">Close Trade →</button>
+        </div>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button onclick="const b=document.getElementById('eqadm-exit-box-${post.id}');b.style.display=b.style.display==='none'?'block':'none';" style="flex:1;padding:8px;border-radius:7px;border:none;background:#4a2a78;color:#fff;font-weight:700;font-size:12px;cursor:pointer;">Record Exit</button>
+        <button onclick="const b=document.getElementById('eqadm-cmp-box-${post.id}');b.style.display=b.style.display==='none'?'block':'none';" style="flex:1;padding:8px;border-radius:7px;border:none;background:var(--muted2);color:#fff;font-weight:700;font-size:12px;cursor:pointer;">Update CMP</button>
+        <button onclick="const b=document.getElementById('eqadm-close-box-${post.id}');b.style.display=b.style.display==='none'?'block':'none';" style="flex:1;padding:8px;border-radius:7px;border:none;background:var(--red);color:#fff;font-weight:700;font-size:12px;cursor:pointer;">Close Trade</button>
+      </div>`;
+    html += `<div style="display:flex;gap:6px;margin-top:6px;">
+        <input type="number" id="eqadm-sl-new-${post.id}" placeholder="New SL ₹" style="flex:1;border:1px solid var(--border2);border-radius:7px;padding:8px;font-size:13px;font-family:'Space Grotesk',sans-serif;">
+        <button id="eqadm-sl-send-${post.id}" onclick="submitEquityAdminSlRevision('${post.id}')" style="padding:8px 12px;border-radius:7px;border:none;background:#4a2a78;color:#fff;font-weight:700;font-size:12px;cursor:pointer;">Revise SL</button>
+        <button onclick="submitEquityAdminHoldingToggle('${post.id}')" style="padding:8px 12px;border-radius:7px;border:none;background:var(--muted2);color:#fff;font-weight:700;font-size:12px;cursor:pointer;">Switch to ${(st.holding || f.holding || 'Overnight') === 'Overnight' ? 'Intraday' : 'Overnight'}</button>
+      </div></div>`;
+  } else if (st.state === 'Pending') {
+    const notTradedEligible = cef.entryMode === 'Candle-based' && Object.keys(f.targets || {}).length > 0;
+    html += `<div style="border-top:1px solid var(--border2);padding-top:10px;">
+      <div id="eqadm-cancel-box-${post.id}" style="display:none;margin-bottom:8px;">
+        ${buildEqAdmReasonSelectHtml(post.id, 'cancel')}
+        <textarea id="eqadm-cancel-remarks-${post.id}" placeholder="Remarks (mandatory if 'Other')" style="width:100%;min-height:45px;border:1px solid var(--border2);border-radius:7px;padding:8px;font-size:13px;font-family:'Space Grotesk',sans-serif;margin:6px 0;box-sizing:border-box;"></textarea>
+        <div style="display:flex;gap:8px;">
+          <button onclick="document.getElementById('eqadm-cancel-box-${post.id}').style.display='none'" style="flex:1;padding:9px;border-radius:7px;border:1px solid var(--border2);background:var(--bg2);cursor:pointer;">Back</button>
+          <button id="eqadm-cancel-send-${post.id}" onclick="submitEquityAdminCancel('${post.id}')" style="flex:1;padding:9px;border-radius:7px;border:none;background:var(--red);color:#fff;font-weight:700;cursor:pointer;">Cancel Trade →</button>
+        </div>
+      </div>
+      <div id="eqadm-edit-box-${post.id}" style="display:none;margin-bottom:8px;">
+        <div class="grid2" style="margin-bottom:6px;">
+          <select id="eqadm-edit-mode-${post.id}" onchange="const r=document.getElementById('eqadm-edit-candle-row-${post.id}');r.style.display=this.value==='Candle-based'?'grid':'none';" style="border:1px solid var(--border2);border-radius:7px;padding:8px;font-size:13px;font-family:'Space Grotesk',sans-serif;">
+            <option value="Above"${cef.entryMode === 'Above' ? ' selected' : ''}>Above</option>
+            <option value="Below"${cef.entryMode === 'Below' ? ' selected' : ''}>Below</option>
+            <option value="Crosses Above"${cef.entryMode === 'Crosses Above' ? ' selected' : ''}>Crosses Above</option>
+            <option value="Crosses Below"${cef.entryMode === 'Crosses Below' ? ' selected' : ''}>Crosses Below</option>
+            <option value="Candle-based"${cef.entryMode === 'Candle-based' ? ' selected' : ''}>Candle-based</option>
+          </select>
+          <input type="number" id="eqadm-edit-entry-${post.id}" step="0.05" value="${cef.entry ?? ''}" placeholder="New trigger price ₹" style="border:1px solid var(--border2);border-radius:7px;padding:8px;font-size:13px;font-family:'Space Grotesk',sans-serif;">
+        </div>
+        <div class="grid2" id="eqadm-edit-candle-row-${post.id}" style="display:${cef.entryMode === 'Candle-based' ? 'grid' : 'none'};margin-bottom:6px;">
+          <select id="eqadm-edit-candle-tf-${post.id}" style="border:1px solid var(--border2);border-radius:7px;padding:8px;font-size:13px;font-family:'Space Grotesk',sans-serif;">
+            <option value="5m"${cef.candleTimeframe === '5m' ? ' selected' : ''}>5 min</option>
+            <option value="15m"${cef.candleTimeframe === '15m' ? ' selected' : ''}>15 min</option>
+            <option value="30m"${cef.candleTimeframe === '30m' ? ' selected' : ''}>30 min</option>
+            <option value="Daily"${cef.candleTimeframe === 'Daily' ? ' selected' : ''}>Daily</option>
+            <option value="Weekly"${cef.candleTimeframe === 'Weekly' ? ' selected' : ''}>Weekly</option>
+          </select>
+          <div></div>
+        </div>
+        <input type="number" id="eqadm-edit-cmp-${post.id}" step="0.05" placeholder="Current CMP ₹ (to validate against)" style="width:100%;border:1px solid var(--border2);border-radius:7px;padding:8px;font-size:13px;font-family:'Space Grotesk',sans-serif;margin-bottom:6px;box-sizing:border-box;">
+        <div style="display:flex;gap:8px;">
+          <button onclick="document.getElementById('eqadm-edit-box-${post.id}').style.display='none'" style="flex:1;padding:9px;border-radius:7px;border:1px solid var(--border2);background:var(--bg2);cursor:pointer;">Cancel</button>
+          <button id="eqadm-edit-send-${post.id}" onclick="submitEquityAdminEditEntry('${post.id}')" style="flex:1;padding:9px;border-radius:7px;border:none;background:#4a2a78;color:#fff;font-weight:700;cursor:pointer;">Save Changes →</button>
+        </div>
+      </div>
+      <div id="eqadm-slp-box-${post.id}" style="display:none;margin-bottom:8px;">
+        <div style="display:flex;gap:6px;">
+          <input type="number" id="eqadm-slp-new-${post.id}" placeholder="New SL ₹" style="flex:1;border:1px solid var(--border2);border-radius:7px;padding:8px;font-size:13px;font-family:'Space Grotesk',sans-serif;">
+          <button id="eqadm-slp-send-${post.id}" onclick="submitEquityAdminSlRevision('${post.id}')" style="padding:8px 12px;border-radius:7px;border:none;background:#4a2a78;color:#fff;font-weight:700;font-size:12px;cursor:pointer;">Save SL</button>
+        </div>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button onclick="const b=document.getElementById('eqadm-edit-box-${post.id}');b.style.display=b.style.display==='none'?'block':'none';" style="flex:1;padding:8px;border-radius:7px;border:none;background:#4a2a78;color:#fff;font-weight:700;font-size:12px;cursor:pointer;">Edit Entry</button>
+        <button onclick="const b=document.getElementById('eqadm-slp-box-${post.id}');b.style.display=b.style.display==='none'?'block':'none';" style="flex:1;padding:8px;border-radius:7px;border:none;background:var(--muted2);color:#fff;font-weight:700;font-size:12px;cursor:pointer;">Revise SL</button>
+        <button onclick="const b=document.getElementById('eqadm-cancel-box-${post.id}');b.style.display=b.style.display==='none'?'block':'none';" style="flex:1;padding:8px;border-radius:7px;border:none;background:var(--red);color:#fff;font-weight:700;font-size:12px;cursor:pointer;">Cancel Trade</button>
+        ${notTradedEligible ? `<button onclick="submitEquityAdminNotTraded('${post.id}')" style="flex:1;padding:8px;border-radius:7px;border:none;background:var(--muted2);color:#fff;font-weight:700;font-size:12px;cursor:pointer;">Mark Not Traded</button>` : ''}
+      </div>
+    </div>`;
+  }
+
+  html += `<div style="text-align:center;margin-top:12px;"><button onclick="openEquityAdminTimeline('${post.id}')" style="background:var(--bg3);color:var(--muted2);border:none;border-radius:16px;padding:7px 16px;font-size:12.5px;font-weight:700;cursor:pointer;font-family:'Space Grotesk',sans-serif;">🕐 View Timeline</button></div>`;
+
+  document.getElementById('eq-admin-detail-content').innerHTML = html;
+  document.getElementById('eq-admin-detail-box').style.display = 'block';
+  document.getElementById('eq-admin-detail-box').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+function closeEquityAdminDetail() {
+  document.getElementById('eq-admin-detail-box').style.display = 'none';
+}
+
+function openEquityAdminTimeline(postId) {
+  const post = _eqAdmPostCache[postId];
+  if (!post) return;
+  const replies = _eqAdmReplyCache[postId] || [];
+  const { extractEquityTradeFields, getEquityTimeline } = window.T2SUnlock;
+  const f = extractEquityTradeFields(post.content);
+  const events = getEquityTimeline(post, f, replies);
+  let html = `<div style="font-weight:700;font-size:14px;margin-bottom:10px;">🕐 Trade Timeline — ${sanitizeHtml(f.stock || '')}</div>`;
+  html += '<div style="border-left:2px dotted var(--border2);padding-left:12px;margin-left:4px;">';
+  events.forEach(ev => {
+    html += `<div style="margin-bottom:12px;position:relative;">
+      <div style="position:absolute;left:-17px;top:3px;width:7px;height:7px;border-radius:50%;background:#4a2a78;"></div>
+      <div style="font-size:10.5px;color:var(--muted);">${formatEqAdminTime(ev.time)}</div>
+      <div style="font-weight:700;font-size:13px;">${ev.label}</div>
+      ${ev.detail ? `<div style="font-size:12.5px;">${ev.detail}</div>` : ''}
+    </div>`;
+  });
+  html += '</div>';
+  html += `<div style="text-align:center;margin-top:8px;"><button onclick="openEquityAdminDetail('${postId}')" style="background:none;border:none;color:#4a2a78;font-size:12.5px;font-weight:700;cursor:pointer;">← Back to Trade Details</button></div>`;
+  document.getElementById('eq-admin-detail-content').innerHTML = html;
+}
+
+// Shared validation helper — "Other requires remarks" (BRD §6.6), same as UAT/uat.html's.
+function _eqAdmReasonAndRemarks(postId, kind) {
+  const reasonEl = document.getElementById(`eqadm-${kind}-reason-${postId}`);
+  const remarksEl = document.getElementById(`eqadm-${kind}-remarks-${postId}`);
+  const reason = reasonEl.value;
+  const remarks = (remarksEl.value || '').trim().replace(/[:\]]/g, '');
+  if (reason === 'Other' && !remarks) { alert("Remarks are mandatory when the reason is 'Other'."); return null; }
+  return { reason, remarks };
+}
+
+async function submitEquityAdminExit(postId) {
+  const { getEquityTradeState } = window.T2SUnlock;
+  const pctEl = document.getElementById(`eqadm-exit-pct-${postId}`);
+  const priceEl = document.getElementById(`eqadm-exit-price-${postId}`);
+  const labelEl = document.getElementById(`eqadm-exit-label-${postId}`);
+  const pct = parseFloat(pctEl.value), price = parseFloat(priceEl.value);
+  const label = (labelEl.value || '').trim().replace(/\]/g, '');
+  if (!(pct > 0 && pct <= 100)) { alert('Enter a valid exit percentage (1-100).'); return; }
+  if (!(price > 0)) { alert('Enter a valid, positive actual exit price.'); return; }
+  const btn = document.getElementById(`eqadm-exit-send-${postId}`);
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+  try {
+    const freshReplies = await sbFetch(`posts?is_deleted=eq.false&parent_id=eq.${postId}&order=sent_at.desc&limit=500`, { method: 'GET' });
+    const st = getEquityTradeState(freshReplies);
+    if (st.cumExit + pct > 100) { alert(`Cumulative exits cannot exceed 100%. ${st.cumExit}% already exited — enter at most ${100 - st.cumExit}%.`); return; }
+    await sbPost('posts', { content: `[EQ_EXIT:${pct}:${price}:${label}]`, post_type: 'follow_up', audience: 'all', allow_sharing: false, is_deleted: false, parent_id: postId, sent_at: new Date().toISOString() });
+    closeEquityAdminDetail(); fetchEquityAdminList();
+  } catch (e) { console.error(e); alert('Failed to save. Check connection.'); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = 'Record Exit →'; } }
+}
+
+async function submitEquityAdminCmpUpdate(postId) {
+  const price = parseFloat(document.getElementById(`eqadm-cmp-price-${postId}`).value);
+  if (!(price > 0)) { alert('Enter a valid, positive price.'); return; }
+  try {
+    await sbPost('posts', { content: `[EQ_CMP:${price}]`, post_type: 'follow_up', audience: 'all', allow_sharing: false, is_deleted: false, parent_id: postId, sent_at: new Date().toISOString() });
+    closeEquityAdminDetail(); fetchEquityAdminList();
+  } catch (e) { console.error(e); alert('Failed to save. Check connection.'); }
+}
+
+async function submitEquityAdminClose(postId) {
+  const rr = _eqAdmReasonAndRemarks(postId, 'close');
+  if (!rr) return;
+  const price = parseFloat(document.getElementById(`eqadm-close-price-${postId}`).value);
+  if (!(price > 0)) { alert('Enter a valid, positive final exit price.'); return; }
+  const btn = document.getElementById(`eqadm-close-send-${postId}`);
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+  try {
+    await sbPost('posts', { content: `[EQ_CLOSE:${price}:${rr.reason.replace(/:/g, '')}:${rr.remarks}]`, post_type: 'follow_up', audience: 'all', allow_sharing: false, is_deleted: false, parent_id: postId, sent_at: new Date().toISOString() });
+    closeEquityAdminDetail(); fetchEquityAdminList();
+  } catch (e) { console.error(e); alert('Failed to save. Check connection.'); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = 'Close Trade →'; } }
+}
+
+async function submitEquityAdminCancel(postId) {
+  const rr = _eqAdmReasonAndRemarks(postId, 'cancel');
+  if (!rr) return;
+  const btn = document.getElementById(`eqadm-cancel-send-${postId}`);
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+  try {
+    await sbPost('posts', { content: `[EQ_CANCEL:${rr.reason.replace(/:/g, '')}:${rr.remarks}]`, post_type: 'follow_up', audience: 'all', allow_sharing: false, is_deleted: false, parent_id: postId, sent_at: new Date().toISOString() });
+    closeEquityAdminDetail(); fetchEquityAdminList();
+  } catch (e) { console.error(e); alert('Failed to save. Check connection.'); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = 'Cancel Trade →'; } }
+}
+
+async function submitEquityAdminNotTraded(postId) {
+  if (!confirm("Confirm: this trade's target level(s) were crossed BEFORE entry triggered (BRD §6.2). Mark Not Traded / Skipped? This cannot be undone from here.")) return;
+  try {
+    await sbPost('posts', { content: '[EQ_NOTTRADED]', post_type: 'follow_up', audience: 'all', allow_sharing: false, is_deleted: false, parent_id: postId, sent_at: new Date().toISOString() });
+    closeEquityAdminDetail(); fetchEquityAdminList();
+  } catch (e) { console.error(e); alert('Failed to save. Check connection.'); }
+}
+
+async function submitEquityAdminEditEntry(postId) {
+  const post = _eqAdmPostCache[postId];
+  if (!post) return;
+  const { extractEquityTradeFields, getEquityTradeState } = window.T2SUnlock;
+  const f = extractEquityTradeFields(post.content);
+  const mode = document.getElementById(`eqadm-edit-mode-${postId}`).value;
+  const entry = parseFloat(document.getElementById(`eqadm-edit-entry-${postId}`).value);
+  const isCandle = mode === 'Candle-based';
+  const candleTf = isCandle ? document.getElementById(`eqadm-edit-candle-tf-${postId}`).value : '';
+  const cmp = parseFloat(document.getElementById(`eqadm-edit-cmp-${postId}`).value);
+  if (!(entry > 0)) { alert('Enter a valid, positive trigger price.'); return; }
+  if (!isCandle) {
+    if (!(cmp > 0)) { alert('Enter the current market price, to validate the entry condition is not already satisfied.'); return; }
+    if ((mode === 'Above' || mode === 'Crosses Above') && cmp >= entry) { alert(`Entry condition already satisfied: CMP ₹${cmp} is already at/above the entry ₹${entry}.`); return; }
+    if ((mode === 'Below' || mode === 'Crosses Below') && cmp <= entry) { alert(`Entry condition already satisfied: CMP ₹${cmp} is already at/below the entry ₹${entry}.`); return; }
+  }
+  const btn = document.getElementById(`eqadm-edit-send-${postId}`);
+  if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+  try {
+    const freshReplies = await sbFetch(`posts?is_deleted=eq.false&parent_id=eq.${postId}&order=sent_at.desc&limit=500`, { method: 'GET' });
+    const freshState = getEquityTradeState(freshReplies);
+    if (freshState.state !== 'Pending') { alert('This trade is no longer Pending — entry fields can no longer be edited (BRD §6.2).'); return; }
+    const currentSL = freshState.currentSL != null ? freshState.currentSL : f.sl;
+    if (currentSL != null) {
+      if (f.action === 'BUY' && !(currentSL < entry)) { alert(`This trade's existing Stop Loss (₹${currentSL}) must stay below the entry price for a BUY. Revise the SL first, or choose a different entry price.`); return; }
+      if (f.action === 'SELL' && !(currentSL > entry)) { alert(`This trade's existing Stop Loss (₹${currentSL}) must stay above the entry price for a SELL. Revise the SL first, or choose a different entry price.`); return; }
+    }
+    await sbPost('posts', { content: `[EQ_EDIT_ENTRY:${mode}:${entry}:${candleTf}]`, post_type: 'follow_up', audience: 'all', allow_sharing: false, is_deleted: false, parent_id: postId, sent_at: new Date().toISOString() });
+    closeEquityAdminDetail(); fetchEquityAdminList();
+  } catch (e) { console.error(e); alert('Failed to save. Check connection.'); }
+  finally { if (btn) { btn.disabled = false; btn.textContent = 'Save Changes →'; } }
+}
+
+async function submitEquityAdminSlRevision(postId) {
+  const post = _eqAdmPostCache[postId];
+  if (!post) return;
+  const { extractEquityTradeFields, getEquityTradeState, getEquityCurrentEntryFields } = window.T2SUnlock;
+  const f = extractEquityTradeFields(post.content);
+  const newSlEl = document.getElementById(`eqadm-sl-new-${postId}`) || document.getElementById(`eqadm-slp-new-${postId}`);
+  const newSL = parseFloat(newSlEl.value);
+  if (!(newSL > 0)) { alert('Enter a valid, positive Stop Loss.'); return; }
+  const replies = _eqAdmReplyCache[postId] || [];
+  const st = getEquityTradeState(replies);
+  const cef = getEquityCurrentEntryFields(f, st);
+  const refEntry = st.actualEntry != null ? st.actualEntry : cef.entry;
+  if (refEntry == null) { alert('Cannot validate: no entry price could be resolved for this trade.'); return; }
+  if (f.action === 'BUY' && !(newSL < refEntry)) { alert('For a BUY, Stop Loss must be below the entry price.'); return; }
+  if (f.action === 'SELL' && !(newSL > refEntry)) { alert('For a SELL, Stop Loss must be above the entry price.'); return; }
+  try {
+    await sbPost('posts', { content: `[EQ_SL:${newSL}]`, post_type: 'follow_up', audience: 'all', allow_sharing: false, is_deleted: false, parent_id: postId, sent_at: new Date().toISOString() });
+    closeEquityAdminDetail(); fetchEquityAdminList();
+  } catch (e) { console.error(e); alert('Failed to save. Check connection.'); }
+}
+
+async function submitEquityAdminHoldingToggle(postId) {
+  const post = _eqAdmPostCache[postId];
+  if (!post) return;
+  const { extractEquityTradeFields, getEquityTradeState } = window.T2SUnlock;
+  const f = extractEquityTradeFields(post.content);
+  const st = getEquityTradeState(_eqAdmReplyCache[postId] || []);
+  if (st.state !== 'Active') { alert('Holding type can only be changed while the trade is Active.'); return; }
+  const current = st.holding || f.holding || 'Overnight';
+  const next = current === 'Overnight' ? 'Intraday' : 'Overnight';
+  if (!confirm(`Switch holding type to ${next}?`)) return;
+  try {
+    await sbPost('posts', { content: `[EQ_HOLDTYPE:${next}]`, post_type: 'follow_up', audience: 'all', allow_sharing: false, is_deleted: false, parent_id: postId, sent_at: new Date().toISOString() });
+    closeEquityAdminDetail(); fetchEquityAdminList();
+  } catch (e) { console.error(e); alert('Failed to save. Check connection.'); }
 }
 
 async function restoreFromBackup() {
