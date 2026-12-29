@@ -1,6 +1,6 @@
 {
-  "marketOpen": true,
-  "lastUpdated": "2026-12-29T10:18:07.538Z",
+  "marketOpen": false,
+  "lastUpdated": "2026-12-29T10:26:06.114Z",
   "dataSource": "broker",
   "indices": {
     "NIFTY": {
@@ -284,5 +284,13 @@
       "price": 1358,
       "change": -0.04
     }
-  ]
+  ],
+  "optionHighs": {
+    "NIFTY-25400-CE": 191.95,
+    "NIFTY-25250-PE": 168.15
+  },
+  "optionLows": {
+    "NIFTY-25400-CE": 158.25,
+    "NIFTY-25250-PE": 123.7
+  }
 }
