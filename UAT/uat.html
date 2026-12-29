@@ -3697,6 +3697,14 @@ adjusted-entry if-branch, with the maxPrice branch restored as its else-if. -->
     function _livePollTick() {
         fetchUpdates();
         fetchTradeAlerts();
+        // checkpoint equitycash_live_poll_fix (2026-12-29): fetchEquityTradeAlerts() was never
+        // added here when Step 25 (Equity/Cash Trade Alert) was built — it only ever fetched once
+        // per page load (gated by equity-alert-container's dataset.loaded in
+        // switchTradeAlertSubtab), so an admin cancelling/closing/editing a trade never reached an
+        // already-open member tab without a full manual reload. Added here to match Options'
+        // existing "always watching" behavior exactly — same 30s cadence, runs regardless of
+        // which tab/sub-tab is currently active, same as fetchTradeAlerts() above.
+        fetchEquityTradeAlerts();
         const _lpActiveEl = document.querySelector('.tab.active');
         const _lpTabId = (_lpActiveEl?.getAttribute('onclick') || '').match(/'(\w+)'/)?.[1];
         if (_lpTabId === 'markets') fetchMarketPreview();
