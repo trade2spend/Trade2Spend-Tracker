@@ -790,6 +790,11 @@ door, admin-pass authenticated) — confirmed compatible with the live _UAT_ADMI
 server rule (trade_alert/follow_up, audience 'all', no server change needed). Reads/parses reuse
 the exact same shared functions UAT/uat.html uses, from trade_unlock_shared.js. -->
 <div id="equity-admin-subtab" style="display:none;">
+<!-- checkpoint equitycash_admin_corrections (2026-12-29): A1 (dashboard) and A2 (create) are now
+two genuinely separate views within this sub-tab — openEquityAdminCreateScreen()/
+closeEquityAdminCreateScreen() toggle between them, instead of A2 expanding inline below A1's
+list. A3 (Manage, #eq-admin-detail-box below) is unchanged — out of this correction's scope. -->
+<div id="eq-admin-dashboard-view">
   <div class="card">
     <div class="card-title"><span class="card-title-dot"></span>Equity/Cash Trades</div>
     <div style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap;">
@@ -797,13 +802,18 @@ the exact same shared functions UAT/uat.html uses, from trade_unlock_shared.js. 
       <button class="eq-adm-pill" onclick="renderEquityAdminList('Active')" data-f="Active" style="padding:6px 13px;border-radius:14px;border:1px solid var(--border2);background:var(--bg3);color:var(--muted2);font-weight:700;font-size:12px;cursor:pointer;font-family:'Space Grotesk',sans-serif;">Active</button>
       <button class="eq-adm-pill" onclick="renderEquityAdminList('Pending')" data-f="Pending" style="padding:6px 13px;border-radius:14px;border:1px solid var(--border2);background:var(--bg3);color:var(--muted2);font-weight:700;font-size:12px;cursor:pointer;font-family:'Space Grotesk',sans-serif;">Pending</button>
       <button class="eq-adm-pill" onclick="renderEquityAdminList('Closed')" data-f="Closed" style="padding:6px 13px;border-radius:14px;border:1px solid var(--border2);background:var(--bg3);color:var(--muted2);font-weight:700;font-size:12px;cursor:pointer;font-family:'Space Grotesk',sans-serif;">Closed</button>
-      <button onclick="toggleEquityAdminCreateBox()" style="margin-left:auto;padding:6px 13px;border-radius:14px;border:none;background:#4a2a78;color:#fff;font-weight:700;font-size:12px;cursor:pointer;font-family:'Space Grotesk',sans-serif;">＋ Create New Trade</button>
+      <button onclick="openEquityAdminCreateScreen()" style="margin-left:auto;padding:6px 13px;border-radius:14px;border:none;background:#4a2a78;color:#fff;font-weight:700;font-size:12px;cursor:pointer;font-family:'Space Grotesk',sans-serif;">＋ Create New Trade</button>
     </div>
     <div id="eq-admin-list-container"><div style="text-align:center;padding:24px;color:var(--muted);font-size:13px;">Loading…</div></div>
   </div>
+</div>
 
-  <!-- A2 — Create Trade -->
-  <div class="card" id="eq-admin-create-box" style="display:none;">
+<!-- A2 — Create Trade (separate screen, not an inline expansion of A1) -->
+<div id="eq-admin-create-view" style="display:none;">
+  <div style="display:flex;align-items:center;gap:8px;margin-bottom:10px;">
+    <button onclick="closeEquityAdminCreateScreen()" style="background:none;border:none;font-size:14px;color:#4a2a78;font-weight:700;cursor:pointer;font-family:'Space Grotesk',sans-serif;padding:4px 0;">← Back to Dashboard</button>
+  </div>
+  <div class="card" id="eq-admin-create-box">
     <div class="card-title"><span class="card-title-dot"></span>Create Equity/Cash Trade</div>
     <div class="grid2" style="margin-bottom:10px;">
       <div class="field">
@@ -834,19 +844,31 @@ the exact same shared functions UAT/uat.html uses, from trade_unlock_shared.js. 
     </div>
     <div class="grid2" style="margin-bottom:10px;">
       <div class="field">
-        <div class="field-label">Entry Mode</div>
-        <select id="eqa-entry-mode" onchange="document.getElementById('eqa-candle-row').style.display=this.value==='Candle-based'?'grid':'none';" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;color:var(--text);background:var(--bg2);outline:none;">
-          <option value="Above">Above</option><option value="Below">Below</option>
-          <option value="Crosses Above">Crosses Above</option><option value="Crosses Below">Crosses Below</option>
-          <option value="Candle-based">Candle-based</option>
+        <div class="field-label">Mode</div>
+        <div style="display:flex;gap:4px;">
+          <button type="button" id="eqa-mode-candle-btn" onclick="selectEqaMode('candle')" style="flex:1;padding:9px;border-radius:var(--radius-sm);border:1px solid #4a2a78;background:#4a2a78;color:#fff;font-weight:700;font-size:13px;cursor:pointer;font-family:'Space Grotesk',sans-serif;">Candle-based</button>
+          <button type="button" id="eqa-mode-price-btn" onclick="selectEqaMode('price')" style="flex:1;padding:9px;border-radius:var(--radius-sm);border:1px solid var(--border2);background:var(--bg2);color:var(--muted2);font-weight:700;font-size:13px;cursor:pointer;font-family:'Space Grotesk',sans-serif;">Price-based</button>
+        </div>
+      </div>
+      <div class="field">
+        <div class="field-label">Entry Condition</div>
+        <!-- checkpoint equitycash_candle_condition_persistence (2026-12-29): default options
+        here match Mode's default (Candle-based) so the select is never empty on first render;
+        selectEqaMode() below replaces this option list whenever the Mode toggle changes. -->
+        <select id="eqa-entry-mode" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;color:var(--text);background:var(--bg2);outline:none;">
+          <option value="Closes Above">Closes Above</option>
+          <option value="Closes Below">Closes Below</option>
         </select>
       </div>
+    </div>
+    <div class="grid2" style="margin-bottom:10px;">
       <div class="field">
         <div class="field-label">Entry Price ₹</div>
         <input type="number" id="eqa-entry" step="0.05" placeholder="e.g. 1280" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;outline:none;box-sizing:border-box;">
       </div>
+      <div></div>
     </div>
-    <div class="grid2" id="eqa-candle-row" style="display:none;margin-bottom:10px;">
+    <div class="grid2" id="eqa-candle-row" style="display:grid;margin-bottom:10px;">
       <div class="field">
         <div class="field-label">Candle Timeframe</div>
         <select id="eqa-candle-tf" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;color:var(--text);background:var(--bg2);outline:none;">
@@ -866,7 +888,7 @@ the exact same shared functions UAT/uat.html uses, from trade_unlock_shared.js. 
         <input type="number" id="eqa-sl" step="0.05" placeholder="e.g. 1250" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;outline:none;box-sizing:border-box;">
       </div>
     </div>
-    <div class="grid2" style="margin-bottom:10px;">
+    <div class="grid3" style="margin-bottom:10px;">
       <div class="field">
         <div class="field-label">T1 (opt.)</div>
         <input type="number" id="eqa-t1" step="0.05" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;outline:none;box-sizing:border-box;">
@@ -874,6 +896,10 @@ the exact same shared functions UAT/uat.html uses, from trade_unlock_shared.js. 
       <div class="field">
         <div class="field-label">T2 (opt.)</div>
         <input type="number" id="eqa-t2" step="0.05" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;outline:none;box-sizing:border-box;">
+      </div>
+      <div class="field">
+        <div class="field-label">T3 (opt.)</div>
+        <input type="number" id="eqa-t3" step="0.05" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;outline:none;box-sizing:border-box;">
       </div>
     </div>
     <div class="grid2" style="margin-bottom:10px;">
@@ -890,14 +916,16 @@ the exact same shared functions UAT/uat.html uses, from trade_unlock_shared.js. 
       <textarea id="eqa-reason" style="width:100%;background:var(--bg3);border:0.5px solid var(--border2);border-radius:var(--radius-sm);color:var(--text);font-size:13px;padding:10px;outline:none;resize:none;min-height:55px;font-family:'Space Grotesk',sans-serif;"></textarea>
     </div>
     <div style="display:flex;gap:8px;">
-      <button onclick="toggleEquityAdminCreateBox()" style="flex:1;padding:11px;border-radius:var(--radius);border:1px solid var(--border2);background:var(--bg2);color:var(--muted2);font-weight:700;font-size:13px;cursor:pointer;font-family:'Space Grotesk',sans-serif;">Cancel</button>
+      <button onclick="closeEquityAdminCreateScreen()" style="flex:1;padding:11px;border-radius:var(--radius);border:1px solid var(--border2);background:var(--bg2);color:var(--muted2);font-weight:700;font-size:13px;cursor:pointer;font-family:'Space Grotesk',sans-serif;">Cancel</button>
       <button id="eqa-create-send-btn" onclick="submitEquityAdminCreate()" style="flex:1;padding:11px;border-radius:var(--radius);border:none;background:#4a2a78;color:#fff;font-weight:700;font-size:13px;cursor:pointer;font-family:'Space Grotesk',sans-serif;">Publish Trade →</button>
     </div>
   </div>
+</div>
+<!-- /eq-admin-create-view -->
 
-  <!-- A3 — Manage Trade (shown when a list row is tapped) -->
-  <div class="card" id="eq-admin-detail-box" style="display:none;">
-    <div id="eq-admin-detail-content"></div>
+<!-- A3 — Manage Trade (shown when a list row is tapped) -->
+<div class="card" id="eq-admin-detail-box" style="display:none;">
+  <div id="eq-admin-detail-content"></div>
   </div>
 </div>
 <!-- /equity-admin-subtab -->
@@ -6792,7 +6820,7 @@ function selectTradeAdminSubtab(which) {
     btn.style.background = on ? 'var(--text)' : 'var(--bg3)';
     btn.style.color = on ? '#fff' : 'var(--muted2)';
   });
-  if (!isOptions) fetchEquityAdminList();
+  if (!isOptions) { closeEquityAdminCreateScreen(); fetchEquityAdminList(); }
 }
 
 async function fetchEquityAdminList() {
@@ -6896,13 +6924,53 @@ function selectEqaAction(action) {
   }
 }
 
-function toggleEquityAdminCreateBox() {
-  const box = document.getElementById('eq-admin-create-box');
-  if (box) box.style.display = box.style.display === 'none' ? 'block' : 'none';
+// checkpoint equitycash_candle_condition_persistence (2026-12-29): default 'candle' preserves
+// the existing Candle-based default. Candle-based now offers Closes Above/Closes Below (two
+// genuinely distinct, persisted conditions — see trade_unlock_shared.js); Price-based keeps its
+// original 4 options unchanged. This only governs the CREATE form; it does not touch Options or
+// any lifecycle/P&L/SL/target logic.
+let _eqaMode = 'candle';
+function selectEqaMode(mode) {
+  _eqaMode = mode;
+  const sel = document.getElementById('eqa-entry-mode');
+  const candleBtn = document.getElementById('eqa-mode-candle-btn');
+  const priceBtn = document.getElementById('eqa-mode-price-btn');
+  const candleRow = document.getElementById('eqa-candle-row');
+  if (mode === 'candle') {
+    if (sel) sel.innerHTML = '<option value="Closes Above">Closes Above</option><option value="Closes Below">Closes Below</option>';
+    if (candleRow) candleRow.style.display = 'grid';
+    if (candleBtn) { candleBtn.style.background = '#4a2a78'; candleBtn.style.color = '#fff'; candleBtn.style.borderColor = '#4a2a78'; }
+    if (priceBtn) { priceBtn.style.background = 'var(--bg2)'; priceBtn.style.color = 'var(--muted2)'; priceBtn.style.borderColor = 'var(--border2)'; }
+  } else {
+    if (sel) sel.innerHTML = '<option value="Above">Above</option><option value="Below">Below</option><option value="Crosses Above">Crosses Above</option><option value="Crosses Below">Crosses Below</option>';
+    if (candleRow) candleRow.style.display = 'none';
+    if (priceBtn) { priceBtn.style.background = '#4a2a78'; priceBtn.style.color = '#fff'; priceBtn.style.borderColor = '#4a2a78'; }
+    if (candleBtn) { candleBtn.style.background = 'var(--bg2)'; candleBtn.style.color = 'var(--muted2)'; candleBtn.style.borderColor = 'var(--border2)'; }
+  }
+}
+
+// checkpoint equitycash_admin_corrections (2026-12-29): A2 is now a separate screen (A1/A2
+// toggle), not an inline expansion of A1 — approved design A1 spec: "Create New Trade button
+// (→ A2)". Dashboard state (filters, loaded list) is untouched by this toggle.
+function openEquityAdminCreateScreen() {
+  const dash = document.getElementById('eq-admin-dashboard-view');
+  const create = document.getElementById('eq-admin-create-view');
+  if (dash) dash.style.display = 'none';
+  if (create) create.style.display = 'block';
+}
+function closeEquityAdminCreateScreen() {
+  const dash = document.getElementById('eq-admin-dashboard-view');
+  const create = document.getElementById('eq-admin-create-view');
+  if (create) create.style.display = 'none';
+  if (dash) dash.style.display = 'block';
 }
 
 // Same validation as UAT/uat.html's sendNewEquityAlert() (BRD §6.1/§6.3), unchanged — only the
 // posting call differs (sbPost, this app's own admin-authenticated door, not the member door).
+// checkpoint equitycash_admin_corrections (2026-12-29): added T3 (BRD §6.1 "T1 only; T1+T2;
+// T1+T2+T3; or Open-only. T2 requires T1; T3 requires T1 and T2" — dependency enforced here at
+// submission, same validation-layer-only pattern already used for T2/T1, per the Discrepancies
+// Record's resolution: field visibility is independent, BRD's dependency is a submission check).
 async function submitEquityAdminCreate() {
   const stock   = (document.getElementById('eqa-stock').value || '').trim().toUpperCase();
   const mode    = document.getElementById('eqa-entry-mode').value;
@@ -6911,10 +6979,11 @@ async function submitEquityAdminCreate() {
   const sl      = parseFloat(document.getElementById('eqa-sl').value);
   const t1Raw   = (document.getElementById('eqa-t1').value || '').trim();
   const t2Raw   = (document.getElementById('eqa-t2').value || '').trim();
-  const t1 = t1Raw ? parseFloat(t1Raw) : null, t2 = t2Raw ? parseFloat(t2Raw) : null;
+  const t3Raw   = (document.getElementById('eqa-t3').value || '').trim();
+  const t1 = t1Raw ? parseFloat(t1Raw) : null, t2 = t2Raw ? parseFloat(t2Raw) : null, t3 = t3Raw ? parseFloat(t3Raw) : null;
   const holding = document.getElementById('eqa-holding').value;
   const reason  = (document.getElementById('eqa-reason').value || '').trim();
-  const isCandle = mode === 'Candle-based';
+  const isCandle = _eqaMode === 'candle';
   const candleTf = isCandle ? document.getElementById('eqa-candle-tf').value : '';
 
   if (!stock) { alert('Select a stock.'); return; }
@@ -6923,22 +6992,27 @@ async function submitEquityAdminCreate() {
   if (!(sl > 0)) { alert('Enter a valid, positive Stop Loss.'); return; }
   if (t1Raw && !(t1 > 0)) { alert('T1 must be a valid, positive price.'); return; }
   if (t2Raw && !(t2 > 0)) { alert('T2 must be a valid, positive price.'); return; }
+  if (t3Raw && !(t3 > 0)) { alert('T3 must be a valid, positive price.'); return; }
   if (t2Raw && !t1Raw) { alert('T2 requires T1.'); return; }
+  if (t3Raw && !(t1Raw && t2Raw)) { alert('T3 requires T1 and T2.'); return; }
   if (!isCandle && (mode === 'Above' || mode === 'Crosses Above') && pubCmp >= entry) { alert(`Entry condition already satisfied: CMP ₹${pubCmp} is already at/above the entry ₹${entry}.`); return; }
   if (!isCandle && (mode === 'Below' || mode === 'Crosses Below') && pubCmp <= entry) { alert(`Entry condition already satisfied: CMP ₹${pubCmp} is already at/below the entry ₹${entry}.`); return; }
   if (_eqaAction === 'BUY') {
     if (!(sl < entry)) { alert('For a BUY, Stop Loss must be below the entry price.'); return; }
     if (t1Raw && !(t1 > entry)) { alert('For a BUY, T1 must be above the entry price.'); return; }
     if (t2Raw && !(t2 > t1)) { alert('For a BUY, T2 must be above T1.'); return; }
+    if (t3Raw && !(t3 > t2)) { alert('For a BUY, T3 must be above T2.'); return; }
   } else {
     if (!(sl > entry)) { alert('For a SELL, Stop Loss must be above the entry price.'); return; }
     if (t1Raw && !(t1 < entry)) { alert('For a SELL, T1 must be below the entry price.'); return; }
     if (t2Raw && !(t2 < t1)) { alert('For a SELL, T2 must be below T1.'); return; }
+    if (t3Raw && !(t3 < t2)) { alert('For a SELL, T3 must be below T2.'); return; }
   }
 
   const targets = [];
   if (t1Raw) targets.push(`T1=${t1}`);
   if (t2Raw) targets.push(`T2=${t2}`);
+  if (t3Raw) targets.push(`T3=${t3}`);
   let content = `[EQUITY_TRADE]\nStock: ${stock}\nAction: ${_eqaAction}\nEntry Mode: ${mode}\nEntry Price: ${entry}\nSL: ${sl}`;
   if (targets.length) content += `\nTargets: ${targets.join(',')}`;
   if (isCandle) content += `\nCandle Timeframe: ${candleTf}`;
@@ -6949,11 +7023,10 @@ async function submitEquityAdminCreate() {
   btn.disabled = true; btn.textContent = 'Publishing...';
   try {
     await sbPost('posts', { content, post_type: 'trade_alert', audience: 'all', allow_sharing: true, is_deleted: false, sent_at: new Date().toISOString() });
-    ['eqa-stock','eqa-entry','eqa-pub-cmp','eqa-sl','eqa-t1','eqa-t2','eqa-reason'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
-    document.getElementById('eqa-entry-mode').value = 'Above';
-    document.getElementById('eqa-candle-row').style.display = 'none';
+    ['eqa-stock','eqa-entry','eqa-pub-cmp','eqa-sl','eqa-t1','eqa-t2','eqa-t3','eqa-reason'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+    selectEqaMode('candle');
     selectEqaAction('BUY');
-    toggleEquityAdminCreateBox();
+    closeEquityAdminCreateScreen();
     fetchEquityAdminList();
   } catch (e) {
     console.error('Equity admin create failed:', e);
@@ -6977,7 +7050,7 @@ function openEquityAdminDetail(postId) {
   const post = _eqAdmPostCache[postId];
   if (!post) return;
   const replies = _eqAdmReplyCache[postId] || [];
-  const { extractEquityTradeFields, getEquityTradeState, getEquityWeightedExitPrice, getEquityPnl, getEquityTargetsAchieved, getEquityCurrentEntryFields } = window.T2SUnlock;
+  const { extractEquityTradeFields, getEquityTradeState, getEquityWeightedExitPrice, getEquityPnl, getEquityTargetsAchieved, getEquityCurrentEntryFields, isEquityCandleEntryMode } = window.T2SUnlock;
   const f = extractEquityTradeFields(post.content);
   const st = getEquityTradeState(replies);
   const we = getEquityWeightedExitPrice(replies);
@@ -7076,7 +7149,7 @@ function openEquityAdminDetail(postId) {
         <button onclick="submitEquityAdminHoldingToggle('${post.id}')" style="padding:8px 12px;border-radius:7px;border:none;background:var(--muted2);color:#fff;font-weight:700;font-size:12px;cursor:pointer;">Switch to ${(st.holding || f.holding || 'Overnight') === 'Overnight' ? 'Intraday' : 'Overnight'}</button>
       </div></div>`;
   } else if (st.state === 'Pending') {
-    const notTradedEligible = cef.entryMode === 'Candle-based' && Object.keys(f.targets || {}).length > 0;
+    const notTradedEligible = isEquityCandleEntryMode(cef.entryMode) && Object.keys(f.targets || {}).length > 0;
     html += `<div style="border-top:1px solid var(--border2);padding-top:10px;">
       <div id="eqadm-cancel-box-${post.id}" style="display:none;margin-bottom:8px;">
         ${buildEqAdmReasonSelectHtml(post.id, 'cancel')}
@@ -7088,16 +7161,23 @@ function openEquityAdminDetail(postId) {
       </div>
       <div id="eqadm-edit-box-${post.id}" style="display:none;margin-bottom:8px;">
         <div class="grid2" style="margin-bottom:6px;">
-          <select id="eqadm-edit-mode-${post.id}" onchange="const r=document.getElementById('eqadm-edit-candle-row-${post.id}');r.style.display=this.value==='Candle-based'?'grid':'none';" style="border:1px solid var(--border2);border-radius:7px;padding:8px;font-size:13px;font-family:'Space Grotesk',sans-serif;">
+          <!-- checkpoint equitycash_candle_condition_persistence (2026-12-29): "Closes
+          Above"/"Closes Below" added as the distinct candle-condition values for NEW edits;
+          legacy "Candle-based" stays listed and selectable too (never removed), so an existing
+          Pending trade already stored with that generic value keeps showing and preserving it
+          exactly, unreinterpreted, unless the admin explicitly picks one of the two new values. -->
+          <select id="eqadm-edit-mode-${post.id}" onchange="const r=document.getElementById('eqadm-edit-candle-row-${post.id}');r.style.display=(this.value==='Candle-based'||this.value==='Closes Above'||this.value==='Closes Below')?'grid':'none';" style="border:1px solid var(--border2);border-radius:7px;padding:8px;font-size:13px;font-family:'Space Grotesk',sans-serif;">
             <option value="Above"${cef.entryMode === 'Above' ? ' selected' : ''}>Above</option>
             <option value="Below"${cef.entryMode === 'Below' ? ' selected' : ''}>Below</option>
             <option value="Crosses Above"${cef.entryMode === 'Crosses Above' ? ' selected' : ''}>Crosses Above</option>
             <option value="Crosses Below"${cef.entryMode === 'Crosses Below' ? ' selected' : ''}>Crosses Below</option>
-            <option value="Candle-based"${cef.entryMode === 'Candle-based' ? ' selected' : ''}>Candle-based</option>
+            <option value="Closes Above"${cef.entryMode === 'Closes Above' ? ' selected' : ''}>Closes Above</option>
+            <option value="Closes Below"${cef.entryMode === 'Closes Below' ? ' selected' : ''}>Closes Below</option>
+            <option value="Candle-based"${cef.entryMode === 'Candle-based' ? ' selected' : ''}>Candle-based (legacy)</option>
           </select>
           <input type="number" id="eqadm-edit-entry-${post.id}" step="0.05" value="${cef.entry ?? ''}" placeholder="New trigger price ₹" style="border:1px solid var(--border2);border-radius:7px;padding:8px;font-size:13px;font-family:'Space Grotesk',sans-serif;">
         </div>
-        <div class="grid2" id="eqadm-edit-candle-row-${post.id}" style="display:${cef.entryMode === 'Candle-based' ? 'grid' : 'none'};margin-bottom:6px;">
+        <div class="grid2" id="eqadm-edit-candle-row-${post.id}" style="display:${isEquityCandleEntryMode(cef.entryMode) ? 'grid' : 'none'};margin-bottom:6px;">
           <select id="eqadm-edit-candle-tf-${post.id}" style="border:1px solid var(--border2);border-radius:7px;padding:8px;font-size:13px;font-family:'Space Grotesk',sans-serif;">
             <option value="5m"${cef.candleTimeframe === '5m' ? ' selected' : ''}>5 min</option>
             <option value="15m"${cef.candleTimeframe === '15m' ? ' selected' : ''}>15 min</option>
@@ -7238,11 +7318,11 @@ async function submitEquityAdminNotTraded(postId) {
 async function submitEquityAdminEditEntry(postId) {
   const post = _eqAdmPostCache[postId];
   if (!post) return;
-  const { extractEquityTradeFields, getEquityTradeState } = window.T2SUnlock;
+  const { extractEquityTradeFields, getEquityTradeState, isEquityCandleEntryMode } = window.T2SUnlock;
   const f = extractEquityTradeFields(post.content);
   const mode = document.getElementById(`eqadm-edit-mode-${postId}`).value;
   const entry = parseFloat(document.getElementById(`eqadm-edit-entry-${postId}`).value);
-  const isCandle = mode === 'Candle-based';
+  const isCandle = isEquityCandleEntryMode(mode);
   const candleTf = isCandle ? document.getElementById(`eqadm-edit-candle-tf-${postId}`).value : '';
   const cmp = parseFloat(document.getElementById(`eqadm-edit-cmp-${postId}`).value);
   if (!(entry > 0)) { alert('Enter a valid, positive trigger price.'); return; }
