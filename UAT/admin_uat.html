@@ -818,7 +818,7 @@ list. A3 (Manage, #eq-admin-detail-box below) is unchanged — out of this corre
     <div class="grid2" style="margin-bottom:10px;">
       <div class="field">
         <div class="field-label">Stock</div>
-        <select id="eqa-stock" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;color:var(--text);background:var(--bg2);outline:none;">
+        <select id="eqa-stock" onchange="fetchEqaCmp()" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;color:var(--text);background:var(--bg2);outline:none;">
           <option value="">Select stock…</option>
           <option>RELIANCE</option><option>TCS</option><option>INFY</option><option>HDFCBANK</option>
           <option>ICICIBANK</option><option>SBIN</option><option>ITC</option><option>LT</option>
@@ -882,6 +882,7 @@ list. A3 (Manage, #eq-admin-detail-box below) is unchanged — out of this corre
       <div class="field">
         <div class="field-label">Publication CMP ₹ *</div>
         <input type="number" id="eqa-pub-cmp" step="0.05" placeholder="CMP right now" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;outline:none;box-sizing:border-box;">
+        <div id="eqa-cmp-status" style="font-size:11px;margin-top:4px;color:var(--muted2);"></div>
       </div>
       <div class="field">
         <div class="field-label">SL ₹</div>
@@ -6949,6 +6950,61 @@ function selectEqaMode(mode) {
   }
 }
 
+// checkpoint equitycash_cmp_lookup (2026-12-29) — pre-publication CMP auto-fetch, approved as
+// "Option B" in Trade2Spend_EquityCash_CMP_Lookup_Architecture_Security_Assessment.md. Calls the
+// new Production-side /equity-cmp-lookup endpoint via the SAME existing admin session token this
+// screen already holds (t2s_execute_secret) — no new credential, no new storage, no new header
+// convention. Publication CMP remains fully manual-editable at all times: a fetch only ever
+// PRE-FILLS the field (never locks it, never blocks Review & Publish), and any failure leaves the
+// field exactly as the admin left it. Scoped to the Create form only — the Manage/Edit-Entry panel
+// is out of this feature's approved scope and is untouched.
+let _eqaCmpGen = 0;
+async function fetchEqaCmp() {
+  const stock = (document.getElementById('eqa-stock').value || '').trim().toUpperCase();
+  const statusEl = document.getElementById('eqa-cmp-status');
+  const gen = ++_eqaCmpGen; // guards against a slower earlier request overwriting a later stock pick
+  if (!stock) { if (statusEl) statusEl.textContent = ''; return; }
+  const secret = localStorage.getItem(_ak('t2s_execute_secret')) || '';
+  if (!secret) { if (statusEl) statusEl.textContent = ''; return; } // not logged in — silently leave CMP for manual entry
+  if (statusEl) { statusEl.textContent = 'Fetching live CMP…'; statusEl.style.color = 'var(--muted2)'; }
+  try {
+    const r = await fetch(`https://api.trade2spend.com/equity-cmp-lookup?symbol=${encodeURIComponent(stock)}`, {
+      headers: { 'x-t2s-secret': secret },
+      signal: AbortSignal.timeout(7000)
+    });
+    const d = await r.json();
+    if (gen !== _eqaCmpGen) return; // a newer stock selection has since started its own fetch
+    if (!statusEl) return;
+    if (d && d.ok) {
+      document.getElementById('eqa-pub-cmp').value = d.ltp;
+      if (d.marketOpen) {
+        statusEl.textContent = `✓ Live CMP fetched — editable, verify before publishing`;
+        statusEl.style.color = 'var(--green)';
+      } else {
+        // Condition 5 (owner-approved default, flagged for confirmation): a market-closed quote
+        // is still pre-filled — it IS a real, genuine price (last close), not a stale cache — but
+        // is never presented as a live tick. The admin must look at this line before publishing.
+        statusEl.textContent = `⚠ Market closed — this is the last close, not a live price. Verify before publishing.`;
+        statusEl.style.color = 'var(--gold)';
+      }
+    } else {
+      const reasonText = {
+        no_session: 'No live Kotak session right now',
+        unresolved_symbol: 'Symbol not resolved on the server',
+        not_allowed: 'Symbol not permitted for auto-fetch',
+        kotak_error: 'Live price fetch failed',
+        timeout: 'Live price fetch timed out',
+        rate_limited: 'Too many fetches — try again in a moment'
+      }[d && d.reason] || 'Live price unavailable';
+      statusEl.textContent = `${reasonText} — enter Publication CMP manually.`;
+      statusEl.style.color = 'var(--muted2)';
+    }
+  } catch(e) {
+    if (gen !== _eqaCmpGen) return;
+    if (statusEl) { statusEl.textContent = 'Live price unavailable — enter Publication CMP manually.'; statusEl.style.color = 'var(--muted2)'; }
+  }
+}
+
 // checkpoint equitycash_admin_corrections (2026-12-29): A2 is now a separate screen (A1/A2
 // toggle), not an inline expansion of A1 — approved design A1 spec: "Create New Trade button
 // (→ A2)". Dashboard state (filters, loaded list) is untouched by this toggle.
@@ -7024,6 +7080,8 @@ async function submitEquityAdminCreate() {
   try {
     await sbPost('posts', { content, post_type: 'trade_alert', audience: 'all', allow_sharing: true, is_deleted: false, sent_at: new Date().toISOString() });
     ['eqa-stock','eqa-entry','eqa-pub-cmp','eqa-sl','eqa-t1','eqa-t2','eqa-t3','eqa-reason'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
+    const _eqaCmpStatusEl = document.getElementById('eqa-cmp-status'); if (_eqaCmpStatusEl) _eqaCmpStatusEl.textContent = '';
+    _eqaCmpGen++; // invalidate any still-in-flight CMP fetch so it can't populate the now-reset field
     selectEqaMode('candle');
     selectEqaAction('BUY');
     closeEquityAdminCreateScreen();
