@@ -855,91 +855,13 @@ adjusted-entry if-branch, with the maxPrice branch restored as its else-if. -->
         </div>
         </div>
         <!-- checkpoint step25_equitycash (2026-12-28): Equity/Cash Slice 1 — BRD v1.3.1 §6/§9/§10.
-        Structured [EQUITY_TRADE] posts (see UAT/trade_unlock_shared.js), own admin quick-post
-        panel, own Excel-style table per §10.1 ("no cards/charts"). Own admin compose, same
-        sbFetch('posts',...) pattern as the existing Options Quick Post above. -->
+        Structured [EQUITY_TRADE] posts (see UAT/trade_unlock_shared.js), own Excel-style table
+        per §10.1 ("no cards/charts"). checkpoint admin_placement_correction (2026-12-29): the
+        admin quick-post/create panel that used to live here was removed — Create Trade now
+        lives only in the Admin PWA (UAT/admin_uat.html, "Options | Equity/Cash" sub-tab under
+        Trade), per BRD §9's explicit Admin-PWA scoping. This tab stays member-facing read-only
+        (the table below), same as the Options sub-tab's own table. -->
         <div id="equity-subtab-content" style="display:none;">
-            <div id="admin-equity-compose" style="display:none;background:var(--primary-light);border:1px solid #c4b5fd;border-radius:10px;padding:12px;margin:0 0 10px;overflow:hidden;box-sizing:border-box;width:100%;">
-                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
-                    <span style="font-size:0.82rem;font-weight:700;color:var(--primary);">Quick Post — Equity/Cash</span>
-                    <button onclick="toggleNewEquityAlertBox()" style="background:var(--primary);color:#fff;border:none;border-radius:8px;padding:5px 12px;font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;">＋ New Trade</button>
-                </div>
-                <div id="new-equity-alert-box" style="display:none;">
-                    <!-- Codex Round 1 finding: free-text stock entry doesn't meet BRD §6.1's
-                    "search by stock name or symbol and select" requirement, and risks posting an
-                    invalid/non-existent symbol. No server endpoint exposes the live tradable-
-                    stock universe to the client (checked: _scripMasterCM is server-only) — this
-                    select is a curated static list of common NSE large/mid-cap stocks, not the
-                    full live universe. Flagged in the implementation report as a known limit. -->
-                    <div style="display:grid;grid-template-columns:1fr auto;gap:6px;margin:6px 0 8px;">
-                        <select id="ea-stock" style="border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:0.82rem;font-family:inherit;color:var(--text-main);background:#fff;outline:none;width:100%;box-sizing:border-box;">
-                            <option value="">Select stock…</option>
-                            <option>RELIANCE</option><option>TCS</option><option>INFY</option><option>HDFCBANK</option>
-                            <option>ICICIBANK</option><option>SBIN</option><option>ITC</option><option>LT</option>
-                            <option>AXISBANK</option><option>KOTAKBANK</option><option>BHARTIARTL</option><option>HINDUNILVR</option>
-                            <option>BAJFINANCE</option><option>MARUTI</option><option>SUNPHARMA</option><option>TITAN</option>
-                            <option>ASIANPAINT</option><option>WIPRO</option><option>ULTRACEMCO</option><option>NESTLEIND</option>
-                            <option>ADANIENT</option><option>ADANIPORTS</option><option>TATAMOTORS</option><option>TATASTEEL</option>
-                            <option>JSWSTEEL</option><option>M&M</option><option>POWERGRID</option><option>NTPC</option>
-                            <option>ONGC</option><option>COALINDIA</option><option>HCLTECH</option><option>TECHM</option>
-                            <option>DRREDDY</option><option>CIPLA</option><option>DIVISLAB</option><option>BRITANNIA</option>
-                            <option>HEROMOTOCO</option><option>BAJAJ-AUTO</option><option>EICHERMOT</option><option>GRASIM</option>
-                            <option>UPL</option><option>INDUSINDBK</option><option>BAJAJFINSV</option><option>APOLLOHOSP</option>
-                            <option>HINDALCO</option><option>SBILIFE</option><option>HDFCLIFE</option><option>SHREECEM</option>
-                        </select>
-                        <div style="display:flex;gap:4px;flex-shrink:0;">
-                            <button id="ea-buy-btn" onclick="selectEaAction('BUY')" style="padding:8px 10px;border-radius:8px;border:1px solid #c4b5fd;background:#dcfce7;color:#15803d;font-weight:700;font-size:0.82rem;cursor:pointer;font-family:inherit;">BUY</button>
-                            <button id="ea-sell-btn" onclick="selectEaAction('SELL')" style="padding:8px 10px;border-radius:8px;border:1px solid #c4b5fd;background:#fff;color:#6b7280;font-weight:700;font-size:0.82rem;cursor:pointer;font-family:inherit;">SELL</button>
-                        </div>
-                    </div>
-                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;">
-                        <div><div style="font-size:0.65rem;color:var(--text-muted);font-weight:700;text-transform:uppercase;margin-bottom:3px;">Entry Mode</div><select id="ea-entry-mode" onchange="document.getElementById('ea-candle-row').style.display=this.value==='Candle-based'?'grid':'none';" style="width:100%;border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:0.82rem;font-family:inherit;color:var(--text-main);background:#fff;outline:none;box-sizing:border-box;"><option value="Above">Above</option><option value="Below">Below</option><option value="Crosses Above">Crosses Above</option><option value="Crosses Below">Crosses Below</option><option value="Candle-based">Candle-based</option></select></div>
-                        <div><div style="font-size:0.65rem;color:var(--text-muted);font-weight:700;text-transform:uppercase;margin-bottom:3px;">Entry Price ₹</div><input type="number" id="ea-entry" step="0.05" placeholder="e.g. 1280" style="width:100%;border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:16px;font-family:inherit;outline:none;box-sizing:border-box;"></div>
-                    </div>
-                    <!-- checkpoint step25_equitycash_slice3 (2026-12-28): BRD §6.2 - "Candle-
-                    based entry uses completed candle close only... only qualifying candles
-                    completed after publication can trigger." BRD line 328/335: "5m, 15m, 30m,
-                    Daily and Weekly only; no arbitrary custom intervals." Like every other entry
-                    mode in this project, there is no live candle data feed (confirmed: BRD's own
-                    TV-04 note says "the reviewed Production code has no live candle time-series
-                    source") - a candle-based trigger is admin-confirmed via the same
-                    [EQ_TRIGGERED:<price>] marker price-based entries use; this field is stored
-                    for display/audit only, it does not change any trigger logic. -->
-                    <div id="ea-candle-row" style="display:none;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;">
-                        <div><div style="font-size:0.65rem;color:var(--text-muted);font-weight:700;text-transform:uppercase;margin-bottom:3px;">Candle Timeframe</div><select id="ea-candle-tf" style="width:100%;border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:0.82rem;font-family:inherit;color:var(--text-main);background:#fff;outline:none;box-sizing:border-box;"><option value="5m">5 min</option><option value="15m">15 min</option><option value="30m">30 min</option><option value="Daily">Daily</option><option value="Weekly">Weekly</option></select></div>
-                        <div></div>
-                    </div>
-                    <!-- Codex Round 1 finding: BRD §6.1 requires a permitted manual publication
-                    CMP when no valid market data is available (true here — no live stock LTP
-                    feed is exposed to the client in this slice). This field is also used to
-                    validate the entry condition isn't already satisfied at the moment of
-                    posting (see sendNewEquityAlert()'s direction-aware checks). -->
-                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;">
-                        <div><div style="font-size:0.65rem;color:var(--text-muted);font-weight:700;text-transform:uppercase;margin-bottom:3px;">Publication CMP ₹ <span style="color:#dc2626;">*</span></div><input type="number" inputmode="decimal" id="ea-pub-cmp" step="0.05" placeholder="CMP right now" style="width:100%;border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:16px;font-family:inherit;outline:none;box-sizing:border-box;"></div>
-                        <div></div>
-                    </div>
-                    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;margin-bottom:8px;">
-                        <div><div style="font-size:0.65rem;color:var(--text-muted);font-weight:700;text-transform:uppercase;margin-bottom:3px;">SL ₹</div><input type="number" id="ea-sl" step="0.05" placeholder="e.g. 1250" style="width:100%;border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:16px;font-family:inherit;outline:none;box-sizing:border-box;"></div>
-                        <div><div style="font-size:0.65rem;color:var(--text-muted);font-weight:700;text-transform:uppercase;margin-bottom:3px;">T1 (50%)</div><input type="number" id="ea-t1" step="0.05" placeholder="opt." style="width:100%;border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:16px;font-family:inherit;outline:none;box-sizing:border-box;"></div>
-                        <div><div style="font-size:0.65rem;color:var(--text-muted);font-weight:700;text-transform:uppercase;margin-bottom:3px;">T2 (+25%)</div><input type="number" id="ea-t2" step="0.05" placeholder="opt." style="width:100%;border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:16px;font-family:inherit;outline:none;box-sizing:border-box;"></div>
-                        <!-- Source-hierarchy reconciliation (owner decision, 28 Dec 2026): T2 is no longer
-                        UI-disabled until T1 has a value — the approved design_prototype's A2 spec calls for
-                        "three genuinely independent, always-visible target-price fields," which governs
-                        screen presentation. The BRD v1.3.1 §6.1 "T2 requires T1" DEPENDENCY VALIDATION still
-                        governs and is unchanged — enforced at submission in sendNewEquityAlert() below, not
-                        via field disabling. See Trade2Spend_Step25_Design_Discrepancies_Record.md. -->
-                    </div>
-                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:8px;">
-                        <div><div style="font-size:0.65rem;color:var(--text-muted);font-weight:700;text-transform:uppercase;margin-bottom:3px;">Holding</div><select id="ea-holding" style="width:100%;border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:0.82rem;font-family:inherit;color:var(--text-main);background:#fff;outline:none;box-sizing:border-box;"><option value="Overnight">Overnight</option><option value="Intraday">Intraday</option></select></div>
-                        <div></div>
-                    </div>
-                    <textarea class="admin-compose-textarea" id="ea-reason" placeholder="Why this trade? (optional)" style="min-height:55px;margin-bottom:8px;font-size:16px;"></textarea>
-                    <div class="admin-compose-row">
-                        <button class="admin-compose-cancel" onclick="toggleNewEquityAlertBox()">Cancel</button>
-                        <button class="admin-compose-send" id="new-equity-alert-send-btn" onclick="sendNewEquityAlert()">Post Trade →</button>
-                    </div>
-                </div>
-            </div>
             <div id="equity-alert-container">
                 <div style="text-align:center;padding:30px;color:#888;font-size:0.85rem;">Loading Equity/Cash trades...</div>
             </div>
@@ -1162,7 +1084,10 @@ adjusted-entry if-branch, with the maxPrice branch restored as its else-if. -->
 <script src="trade_unlock_shared.js"></script>
 <script>
     // --- UI LOGIC ---
-    const { parseFollowUpContent, extractTradeAlertFields, getFreeUnlockedFields, getMainContent, isEquityTradePost, extractEquityTradeFields, parseEquityFollowUp } = window.T2SUnlock;
+    const { parseFollowUpContent, extractTradeAlertFields, getFreeUnlockedFields, getMainContent, isEquityTradePost, extractEquityTradeFields, parseEquityFollowUp, getEquityTradeState, getEquityCurrentEntryFields, getEquityWeightedExitPrice, getEquityEffectivePrice, getEquityPnl, getEquityTargetsAchieved, getEquityTimeline } = window.T2SUnlock;
+    // checkpoint admin_placement_correction (2026-12-29): the 7 functions above moved to
+    // UAT/trade_unlock_shared.js (verbatim, same behavior) so UAT/admin_uat.html can share the
+    // exact same Equity/Cash state/P&L/timeline logic instead of a second, drifting copy.
     let _updComposeAud = 'all'; // audience selection for admin Updates compose
     let _lastTickerKey = ''; // last rendered banner content — skip re-render if unchanged
     let _marketExpiry = {}; // expiry dates per instrument from Kotak scrip master via VM
@@ -4512,136 +4437,10 @@ adjusted-entry if-branch, with the maxPrice branch restored as its else-if. -->
     }
 
     // ── EQUITY/CASH TRADE ALERT (Step 25, Slice 1) ───────────────────────────
-    // checkpoint step25_equitycash (2026-12-28): mirrors fetchTradeAlerts' own fetch pattern,
-    // filtered to isEquityTradePost() only. No live CMP auto-trigger in this slice (no cash-
-    // market LTP feed is exposed to the client today — adding one would be a new server.js
-    // endpoint and new market-data polling, both out of this slice's scope per the Step 25
-    // scoping note); entry/SL/target/close events are admin-confirmed via the structured
-    // [EQ_*] follow-up markers, the same "admin confirms, no auto price-react" pattern Options
-    // itself already uses for target hits (t1Hit/t2Hit/t3Hit are also purely text-detected,
-    // never live-CMP-driven).
-    // checkpoint step25_equitycash_slice2 (2026-12-28): added `actualEntry` and `cmp_update`
-    // handling, additive to the Slice 1 function — every pre-existing field's computation for
-    // any pre-existing input is unchanged. actualEntry is BRD §8's "Actual Entry" (the price
-    // trigger was actually confirmed at), kept separate from `lastPrice` (which tracks the
-    // latest known reference price for display and is overwritten by later exits/CMP updates) -
-    // BRD §8: "P&L is based on Actual Entry, not Posted At," and Actual Entry must stay fixed
-    // once set, never drift as later events update lastPrice.
-    function getEquityTradeState(replies) {
-        const sorted = [...(replies||[])].reverse(); // oldest first
-        let state = 'Pending', cumExit = 0, currentSL = null, lastPrice = null, holding = null, actualEntry = null;
-        let editedEntryMode = null, editedEntry = null, editedCandleTimeframe = null;
-        for (const r of sorted) {
-            const p = parseEquityFollowUp(r.content || '');
-            if (p.type === 'triggered') { state = 'Active'; lastPrice = p.price; actualEntry = p.price; }
-            else if (p.type === 'sl_revised') { currentSL = p.price; }
-            else if (p.type === 'exit') {
-                // Codex Round 1 (Slice 2) finding: cumExit was Math.min(100, cumExit+exitPct) —
-                // correct for the final total, but a leg THAT ITSELF carried a bogus/excess
-                // exitPct past the remaining capacity could still set lastPrice from a leg with
-                // zero real weight. Per-leg cap (matching getEquityWeightedExitPrice's own
-                // pattern exactly) + break once fully exited, so no event after 100% can still
-                // influence lastPrice/currentSL/holding.
-                const pct = Math.min(p.exitPct || 0, 100 - cumExit);
-                if (pct > 0) { cumExit += pct; lastPrice = p.price; }
-                if (cumExit >= 100 && state !== 'Cancelled') { state = 'Closed'; break; }
-            }
-            else if (p.type === 'holdtype') { holding = p.holding; }
-            else if (p.type === 'cancelled') { state = 'Cancelled'; }
-            else if (p.type === 'closed') { state = 'Closed'; if (p.price != null) lastPrice = p.price; }
-            else if (p.type === 'cmp_update') { lastPrice = p.price; }
-            // checkpoint step25_equitycash_slice3 (2026-12-28): BRD §6.2 - distinct from
-            // Cancelled (see parseEquityFollowUp's [EQ_NOTTRADED] comment). Only meaningful
-            // pre-entry, matching the admin UI's own Pending-only gating for this action.
-            else if (p.type === 'not_traded') { state = 'Not Traded'; }
-            // checkpoint step25_equitycash_step26 (2026-12-28): BRD §6.2 - "Once active, entry
-            // fields are non-editable." The admin UI only offers this edit while Pending, but
-            // this guard (state === 'Pending' at this point in the loop) makes the data layer
-            // itself refuse to apply an edit_entry event once triggered too, in case one is ever
-            // posted out of order or by a bug - defense in depth, not reliance on UI gating alone.
-            else if (p.type === 'edit_entry' && state === 'Pending') { editedEntryMode = p.entryMode; editedEntry = p.price; editedCandleTimeframe = p.candleTimeframe; }
-        }
-        return { state, cumExit, currentSL, lastPrice, holding, actualEntry, editedEntryMode, editedEntry, editedCandleTimeframe };
-    }
-
-    // checkpoint step25_equitycash_step26 (2026-12-28): resolves the CURRENT entry mode/price/
-    // candle timeframe a trade should display - the latest admin edit if one exists (Pending-
-    // only, per BRD §6.2), otherwise the originally posted values. Used everywhere entry fields
-    // are displayed (the table, M2's hero grid and info card) so an edit is reflected
-    // consistently wherever the trade appears.
-    function getEquityCurrentEntryFields(f, state) {
-        return {
-            entryMode: state.editedEntryMode != null ? state.editedEntryMode : f.entryMode,
-            entry: state.editedEntry != null ? state.editedEntry : f.entry,
-            candleTimeframe: state.editedCandleTimeframe != null ? state.editedCandleTimeframe : f.candleTimeframe
-        };
-    }
-
-    // checkpoint step25_equitycash_slice2 (2026-12-28): BRD §8 — "Reuse the existing Options
-    // weighted-exit P&L methodology for Equity/Cash." Options' own getWeightedExitPrice()/
-    // getExitLegs() are deeply coupled to Options-only infrastructure that doesn't exist here
-    // (VM auto-post exemption, CLOSEPRICE marker, SL-floor-protected closePrice — all tied to a
-    // live monitoring job this project has for Options but not for Equity/Cash stocks). The part
-    // that DOES carry over, per BRD §6.5, is the core formula: a weighted average of each exit
-    // leg's admin-entered actual execution price, weighted by its % of the ORIGINAL 100%
-    // position, rounded to 2dp — identical arithmetic to Options', just without the Options-only
-    // fallback layers BRD itself never asks Equity/Cash to reuse (§6.5 explicitly has Admin
-    // enter the real execution price directly, with no CMP-inferred fallback needed).
-    function getEquityWeightedExitPrice(replies) {
-        const sorted = [...(replies||[])].reverse(); // oldest first
-        let totalPct = 0, weightedSum = 0;
-        for (const r of sorted) {
-            const p = parseEquityFollowUp(r.content || '');
-            if (p.type !== 'exit' || !(p.exitPct > 0) || !(p.price > 0)) continue;
-            const pct = Math.min(p.exitPct, 100 - totalPct); // BRD §6.5: cumulative exits cannot exceed 100%
-            if (pct <= 0) continue;
-            weightedSum += p.price * pct;
-            totalPct += pct;
-            if (totalPct >= 100) break;
-        }
-        return { price: totalPct > 0 ? Math.round(weightedSum / totalPct * 100) / 100 : null, totalPct };
-    }
-
-    // Codex Round 1 (Slice 2) finding: the original getEquityPnl applied the exited legs' own
-    // weighted average price to the WHOLE position (including any still-open remainder) once
-    // any exit existed — a 50%-exit trade with the other 50% still open was priced as if 100%
-    // had exited at the booked leg's price. Fixed by blending: the booked portion contributes at
-    // its own recorded price, the still-open remainder contributes at the latest reference price
-    // (state.lastPrice — kept current by [EQ_CMP:...] updates or by an [EQ_CLOSE:...] price when
-    // the trade closes with less than 100% of its legs recorded as EQ_EXIT events). Once 100% has
-    // genuinely exited via EQ_EXIT legs, the blend collapses to the pure weighted average, same
-    // as before.
-    function getEquityEffectivePrice(state, weightedExit) {
-        if (weightedExit.totalPct >= 100) return weightedExit.price;
-        if (weightedExit.totalPct > 0) {
-            if (state.lastPrice == null) return null;
-            const remainderPct = 100 - weightedExit.totalPct;
-            const blended = (weightedExit.price * weightedExit.totalPct + state.lastPrice * remainderPct) / 100;
-            return Math.round(blended * 100) / 100;
-        }
-        return state.lastPrice;
-    }
-
-    // BRD §8: BUY profit increases as price rises, SELL as price falls; P&L based on Actual
-    // Entry, not Posted At; baseline calculation quantity 200 shares (backend-configurable here
-    // as a single constant, matching "not a member-specific position" — never multiplied by any
-    // real holding). Returns null when there is no Actual Entry yet (BRD §6.6: "For never-
-    // triggered trades, do not show artificial entry prices or P&L").
-    const EQUITY_PNL_BASELINE_QTY = 200;
-    function getEquityPnl(f, state, weightedExit) {
-        if (state.actualEntry == null) return null;
-        const refPrice = getEquityEffectivePrice(state, weightedExit);
-        if (refPrice == null) return null;
-        const dirMult = f.action === 'SELL' ? -1 : 1;
-        const pnlPts = Math.round((refPrice - state.actualEntry) * dirMult * 100) / 100;
-        const pnlRs = Math.round(pnlPts * EQUITY_PNL_BASELINE_QTY);
-        const pnlPct = state.actualEntry ? Math.round((pnlPts / state.actualEntry) * 1000) / 10 : 0;
-        // Codex Round 1 (Slice 2) finding: isFinal was weightedExit.totalPct>=100 only, so a
-        // trade closed via [EQ_CLOSE:...] with less than 100% in EQ_EXIT legs still showed
-        // "Current" instead of "Final" Profit/Loss. BRD §8 requires closed trades to show final
-        // P&L — isFinal now follows the trade's actual state, not just the exit-leg total.
-        return { pnlPts, pnlRs, pnlPct, isFinal: state.state === 'Closed' };
-    }
+    // checkpoint admin_placement_correction (2026-12-29): getEquityTradeState,
+    // getEquityCurrentEntryFields, getEquityWeightedExitPrice, getEquityEffectivePrice,
+    // getEquityPnl (+ EQUITY_PNL_BASELINE_QTY) moved verbatim to UAT/trade_unlock_shared.js so
+    // UAT/admin_uat.html can share the exact same logic — imported above via window.T2SUnlock.
 
     async function fetchEquityTradeAlerts() {
         const container = document.getElementById('equity-alert-container');
@@ -4654,8 +4453,6 @@ adjusted-entry if-branch, with the maxPrice branch restored as its else-if. -->
             const equityPosts = posts.filter(p => isEquityTradePost(p.content));
             const replyMap = {};
             allReplies.forEach(r => { if (!replyMap[r.parent_id]) replyMap[r.parent_id] = []; replyMap[r.parent_id].push(r); });
-            const composeDiv = document.getElementById('admin-equity-compose');
-            if (composeDiv) composeDiv.style.display = _cachedIsAdmin ? 'block' : 'none'; // same global checkPwaResolveAlert() already uses
             renderEquityTradeAlerts(equityPosts, replyMap);
             container.dataset.loaded = '1';
         } catch (e) {
@@ -4771,23 +4568,8 @@ adjusted-entry if-branch, with the maxPrice branch restored as its else-if. -->
     // info card, exit history, Why This Trade; admin Record Exit / Update CMP controls (A3).
     // checkpoint step25_equitycash_slice3 (2026-12-28): Previous/Next Stock nav, "View Timeline"
     // → M3, Cancel/Close/Not Traded admin controls added below.
-    // Target-achieved heuristic: a target counts as achieved if any recorded exit reached it or
-    // better in the trade's direction (BUY: exit price >= target; SELL: exit price <= target).
-    // This slice has no live price feed to detect an unrealized "target touched" moment (see the
-    // Slice 1 report §2d) — achievement is inferred only from admin-recorded exits.
-    function getEquityTargetsAchieved(f, replies) {
-        const dirMult = f.action === 'SELL' ? -1 : 1;
-        const exitPrices = [];
-        [...(replies || [])].reverse().forEach(r => {
-            const p = parseEquityFollowUp(r.content || '');
-            if (p.type === 'exit' && p.price > 0) exitPrices.push(p.price);
-        });
-        const achieved = {};
-        Object.entries(f.targets || {}).forEach(([k, tgt]) => {
-            achieved[k] = exitPrices.some(price => (price - tgt) * dirMult >= 0);
-        });
-        return achieved;
-    }
+    // checkpoint admin_placement_correction (2026-12-29): getEquityTargetsAchieved moved
+    // verbatim to UAT/trade_unlock_shared.js, imported above.
 
     function openEquityTradeDetail(postId) {
         const post = _eqPostCache[postId];
@@ -4874,129 +4656,13 @@ adjusted-entry if-branch, with the maxPrice branch restored as its else-if. -->
             html += `<div class="why-section" style="margin-top:10px;"><div class="why-label">📝 Why this trade</div><div class="why-content">${sanitizeHtml(f.reason)}</div></div>`;
         }
 
-        // A3 — admin-only controls. Record Exit / Update CMP / Close Trade are scoped to Active
-        // trades; Cancel Trade / Mark Not Traded are scoped to Pending trades (pre-entry only,
-        // per BRD §6.6 — Cancel/Not Traded apply before a trade has triggered; once Active, the
-        // only way out is Close Trade or a full Custom Exit).
-        if (_cachedIsAdmin && st.state === 'Active') {
-            html += `<div style="margin-top:14px;border-top:1px solid var(--border);padding-top:12px;">
-                <div id="eq-exit-box-${post.id}" style="display:none;margin-bottom:10px;">
-                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px;">
-                        <input type="number" id="eq-exit-pct-${post.id}" placeholder="% of original" min="1" max="100" style="border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:16px;font-family:inherit;outline:none;width:100%;box-sizing:border-box;">
-                        <input type="number" id="eq-exit-price-${post.id}" step="0.05" placeholder="Actual exit price ₹" style="border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:16px;font-family:inherit;outline:none;width:100%;box-sizing:border-box;">
-                    </div>
-                    <input type="text" id="eq-exit-label-${post.id}" placeholder="Label (optional, e.g. T1 hit)" style="border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:16px;font-family:inherit;outline:none;width:100%;box-sizing:border-box;margin-bottom:6px;">
-                    <div class="admin-compose-row">
-                        <button class="admin-compose-cancel" onclick="document.getElementById('eq-exit-box-${post.id}').style.display='none'">Cancel</button>
-                        <button class="admin-compose-send" id="eq-exit-send-${post.id}" onclick="submitEquityExit('${post.id}')">Record Exit →</button>
-                    </div>
-                </div>
-                <div id="eq-cmp-box-${post.id}" style="display:none;margin-bottom:10px;">
-                    <div style="display:grid;grid-template-columns:1fr auto;gap:6px;">
-                        <input type="number" id="eq-cmp-price-${post.id}" step="0.05" placeholder="New CMP ₹" style="border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:16px;font-family:inherit;outline:none;width:100%;box-sizing:border-box;">
-                        <button class="admin-compose-send" style="margin:0;" onclick="submitEquityCmpUpdate('${post.id}')">Update →</button>
-                    </div>
-                    <div style="font-size:0.68rem;color:var(--text-muted);margin-top:4px;">Display-only reference price. No separate member notification is sent for a CMP update.</div>
-                </div>
-                <div id="eq-close-box-${post.id}" style="display:none;margin-bottom:10px;">
-                    ${buildEquityReasonSelectHtml(post.id, 'close')}
-                    <input type="number" id="eq-close-price-${post.id}" step="0.05" placeholder="Final exit price ₹" style="border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:16px;font-family:inherit;outline:none;width:100%;box-sizing:border-box;margin:6px 0;">
-                    <textarea id="eq-close-remarks-${post.id}" placeholder="Remarks (mandatory if 'Other')" class="admin-compose-textarea" style="min-height:45px;margin-bottom:6px;font-size:16px;"></textarea>
-                    <div class="admin-compose-row">
-                        <button class="admin-compose-cancel" onclick="document.getElementById('eq-close-box-${post.id}').style.display='none'">Cancel</button>
-                        <button class="admin-compose-send" id="eq-close-send-${post.id}" onclick="submitEquityClose('${post.id}')">Close Trade →</button>
-                    </div>
-                </div>
-                <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                    <button class="admin-compose-send" style="margin:0;flex:1;" onclick="const b=document.getElementById('eq-exit-box-${post.id}');b.style.display=b.style.display==='none'?'block':'none';">Record Exit</button>
-                    <button class="admin-compose-send" style="margin:0;flex:1;background:var(--text-muted);" onclick="const b=document.getElementById('eq-cmp-box-${post.id}');b.style.display=b.style.display==='none'?'block':'none';">Update CMP</button>
-                    <button class="admin-compose-send" style="margin:0;flex:1;background:#b91c1c;" onclick="const b=document.getElementById('eq-close-box-${post.id}');b.style.display=b.style.display==='none'?'block':'none';">Close Trade</button>
-                </div>
-            </div>`;
-        } else if (_cachedIsAdmin && st.state === 'Pending') {
-            // Codex Round 1 (Slice 3) finding: "Mark Not Traded" was offered on every Pending
-            // trade. BRD §6.2 ties this status to one specific condition only - "if a candle-
-            // based trade's target levels are crossed before entry triggers" - not a general
-            // pre-entry cancellation alternative. Gated here to Candle-based trades with at
-            // least one target defined (the only trades this condition can ever apply to); the
-            // confirmation dialog itself now has the admin explicitly attest to that exact BRD
-            // condition, since there is no live price feed to verify it automatically (same
-            // scope boundary as every other admin-confirmed action in this slice). Uses the
-            // resolved (edit-aware) entry mode/targets, so eligibility follows the CURRENT
-            // settings, not the originally posted ones.
-            const notTradedEligible = cef.entryMode === 'Candle-based' && Object.keys(f.targets || {}).length > 0;
-            html += `<div style="margin-top:14px;border-top:1px solid var(--border);padding-top:12px;">
-                <div id="eq-cancel-box-${post.id}" style="display:none;margin-bottom:10px;">
-                    ${buildEquityReasonSelectHtml(post.id, 'cancel')}
-                    <textarea id="eq-cancel-remarks-${post.id}" placeholder="Remarks (mandatory if 'Other')" class="admin-compose-textarea" style="min-height:45px;margin:6px 0;font-size:16px;"></textarea>
-                    <div class="admin-compose-row">
-                        <button class="admin-compose-cancel" onclick="document.getElementById('eq-cancel-box-${post.id}').style.display='none'">Back</button>
-                        <button class="admin-compose-send" id="eq-cancel-send-${post.id}" onclick="submitEquityCancel('${post.id}')">Cancel Trade →</button>
-                    </div>
-                </div>
-                <!-- checkpoint step25_equitycash_step26 (2026-12-28): BRD §6.2 - "Pending trade:
-                Admin may edit entry condition, trigger price and candle timeframe. Changes
-                require explicit Save, validation, old/new audit records and member
-                notification." "Member notification" = visibility of the change in the app (the
-                same pattern already used for every other change in this feature) - not a new
-                push channel. -->
-                <div id="eq-edit-entry-box-${post.id}" style="display:none;margin-bottom:10px;">
-                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px;">
-                        <select id="eq-edit-mode-${post.id}" onchange="const r=document.getElementById('eq-edit-candle-row-${post.id}');r.style.display=this.value==='Candle-based'?'grid':'none';" style="width:100%;border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:0.82rem;font-family:inherit;color:var(--text-main);background:#fff;outline:none;box-sizing:border-box;">
-                            <option value="Above"${cef.entryMode === 'Above' ? ' selected' : ''}>Above</option>
-                            <option value="Below"${cef.entryMode === 'Below' ? ' selected' : ''}>Below</option>
-                            <option value="Crosses Above"${cef.entryMode === 'Crosses Above' ? ' selected' : ''}>Crosses Above</option>
-                            <option value="Crosses Below"${cef.entryMode === 'Crosses Below' ? ' selected' : ''}>Crosses Below</option>
-                            <option value="Candle-based"${cef.entryMode === 'Candle-based' ? ' selected' : ''}>Candle-based</option>
-                        </select>
-                        <input type="number" id="eq-edit-entry-${post.id}" step="0.05" value="${cef.entry ?? ''}" placeholder="New trigger price ₹" style="border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:16px;font-family:inherit;outline:none;width:100%;box-sizing:border-box;">
-                    </div>
-                    <div id="eq-edit-candle-row-${post.id}" style="display:${cef.entryMode === 'Candle-based' ? 'grid' : 'none'};grid-template-columns:1fr;gap:6px;margin-bottom:6px;">
-                        <select id="eq-edit-candle-tf-${post.id}" style="width:100%;border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:0.82rem;font-family:inherit;color:var(--text-main);background:#fff;outline:none;box-sizing:border-box;">
-                            <option value="5m"${cef.candleTimeframe === '5m' ? ' selected' : ''}>5 min</option>
-                            <option value="15m"${cef.candleTimeframe === '15m' ? ' selected' : ''}>15 min</option>
-                            <option value="30m"${cef.candleTimeframe === '30m' ? ' selected' : ''}>30 min</option>
-                            <option value="Daily"${cef.candleTimeframe === 'Daily' ? ' selected' : ''}>Daily</option>
-                            <option value="Weekly"${cef.candleTimeframe === 'Weekly' ? ' selected' : ''}>Weekly</option>
-                        </select>
-                    </div>
-                    <input type="number" id="eq-edit-cmp-${post.id}" step="0.05" placeholder="Current CMP ₹ (to validate against)" style="border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:16px;font-family:inherit;outline:none;width:100%;box-sizing:border-box;margin-bottom:6px;">
-                    <div class="admin-compose-row">
-                        <button class="admin-compose-cancel" onclick="document.getElementById('eq-edit-entry-box-${post.id}').style.display='none'">Cancel</button>
-                        <button class="admin-compose-send" id="eq-edit-entry-send-${post.id}" onclick="submitEquityEditEntry('${post.id}')">Save Changes →</button>
-                    </div>
-                </div>
-                <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                    <button class="admin-compose-send" style="margin:0;flex:1;" onclick="const b=document.getElementById('eq-edit-entry-box-${post.id}');b.style.display=b.style.display==='none'?'block':'none';">Edit Entry</button>
-                    <button class="admin-compose-send" style="margin:0;flex:1;background:#b91c1c;" onclick="const b=document.getElementById('eq-cancel-box-${post.id}');b.style.display=b.style.display==='none'?'block':'none';">Cancel Trade</button>
-                    ${notTradedEligible ? `<button class="admin-compose-send" style="margin:0;flex:1;background:var(--text-muted);" onclick="submitEquityNotTraded('${post.id}')">Mark Not Traded</button>` : ''}
-                </div>
-            </div>`;
-        }
-
-        // Codex Round 1 (Step 26) finding 3: Current SL and Holding Type were both offered on
-        // Pending-or-Active, but BRD §6.3 is silent on SL's lifecycle restriction (design
-        // track's A3 spec fills that gap with "Pending or Active" - no conflict, kept as-is)
-        // while BRD §6.4 explicitly restricts holding-type changes to "while the trade is
-        // active" - an explicit BRD business-rule restriction the design track's broader
-        // wording cannot override, per the owner's own source hierarchy
-        // (Trade2Spend_Step25_Design_Discrepancies_Record.md). Split into two separately-gated
-        // controls accordingly.
-        if (_cachedIsAdmin && (st.state === 'Active' || st.state === 'Pending')) {
-            html += `<div style="margin-top:10px;">
-                <div id="eq-sl-box-${post.id}" style="display:none;margin-bottom:10px;">
-                    <input type="number" id="eq-sl-new-${post.id}" step="0.05" placeholder="New Stop Loss ₹" style="border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:16px;font-family:inherit;outline:none;width:100%;box-sizing:border-box;margin-bottom:6px;">
-                    <div class="admin-compose-row">
-                        <button class="admin-compose-cancel" onclick="document.getElementById('eq-sl-box-${post.id}').style.display='none'">Cancel</button>
-                        <button class="admin-compose-send" id="eq-sl-send-${post.id}" onclick="submitEquitySlRevision('${post.id}')">Save SL →</button>
-                    </div>
-                </div>
-                <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                    <button class="admin-compose-send" style="margin:0;flex:1;" onclick="const b=document.getElementById('eq-sl-box-${post.id}');b.style.display=b.style.display==='none'?'block':'none';">Revise SL</button>
-                    ${st.state === 'Active' ? `<button class="admin-compose-send" style="margin:0;flex:1;background:var(--text-muted);" onclick="submitEquityHoldingToggle('${post.id}')">Switch to ${(st.holding || f.holding || 'Overnight') === 'Overnight' ? 'Intraday' : 'Overnight'}</button>` : ''}
-                </div>
-            </div>`;
-        }
+        // checkpoint admin_placement_correction (2026-12-29): the admin-only lifecycle-action
+        // controls that used to render here (Record Exit/Update CMP/Close/Cancel/Mark Not
+        // Traded/Edit Entry/Revise SL/Holding Type, all previously gated on _cachedIsAdmin) were
+        // removed — those actions now live only in the Admin PWA (UAT/admin_uat.html, "Options |
+        // Equity/Cash" sub-tab, A3 Manage panel), per BRD §9's explicit Admin-PWA scoping. This
+        // modal stays member-facing read-only: hero fields, P&L, targets, info card, exit
+        // history, reason, and the timeline button below are unaffected.
 
         html += `<div style="text-align:center;margin-top:14px;"><button onclick="openEquityTimeline('${post.id}')" style="background:var(--primary-light);color:var(--primary);border:none;border-radius:20px;padding:8px 18px;font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;">🕐 View Timeline</button></div>`;
 
@@ -5004,333 +4670,14 @@ adjusted-entry if-branch, with the maxPrice branch restored as its else-if. -->
         document.getElementById('eqDetailModal').style.display = 'flex';
     }
 
-    // BRD §6.6 — exact reason lists. Cancel: remarks optional except mandatory for "Other".
-    // Close: remarks mandatory for "Other" (both enforced in the matching submit function).
-    const EQ_CANCEL_REASONS = ['Price moved in the opposite direction', 'Price crossed our Stop Loss before entry', 'Stock no longer moving as expected', 'Market conditions changed', 'Another stock looks better', 'I no longer want to take this trade', 'Other'];
-    const EQ_CLOSE_REASONS = ['Booked profit', 'Price moving opposite direction', 'Stock not moving as expected', 'Market conditions changed', 'Profit good enough—not waiting', 'Want to limit further loss', 'Another opportunity looks better', 'Closing for safety', 'Other'];
-    function buildEquityReasonSelectHtml(postId, kind) {
-        const reasons = kind === 'cancel' ? EQ_CANCEL_REASONS : EQ_CLOSE_REASONS;
-        const opts = reasons.map(r => `<option value="${sanitizeHtml(r)}">${sanitizeHtml(r)}</option>`).join('');
-        return `<select id="eq-${kind}-reason-${postId}" style="width:100%;border:1px solid #c4b5fd;border-radius:8px;padding:8px;font-size:0.82rem;font-family:inherit;color:var(--text-main);background:#fff;outline:none;box-sizing:border-box;">${opts}</select>`;
-    }
-
     function closeEquityTradeDetail() {
         document.getElementById('eqDetailModal').style.display = 'none';
     }
 
-    // BRD §6.5: Admin may record multiple Custom Exits; percentage-based against the ORIGINAL
-    // 100% position; cumulative exits cannot exceed 100%; Admin manually enters the actual
-    // execution price (whether or not a CMP is available — there is none here, this field IS
-    // the execution price); member-facing presentation shows a normal exit, never disclosing
-    // Admin involvement (satisfied here the same way as Options: the exit simply appears as a
-    // structured event, nothing in the member-facing rendering names Admin as having "recorded"
-    // it — Slice 3's Activity timeline will need to preserve this same rule when it renders
-    // exit events).
-    // Codex Round 1 (Slice 2) finding: the 100%-cap check read from _eqReplyCache, populated on
-    // the last render — stale by the time of a rapid double-click or a second admin's concurrent
-    // submission, letting two exits together exceed 100% on the client side. Mitigated here by
-    // (a) disabling the button for the duration of the request, closing the single-click race,
-    // and (b) re-fetching this trade's replies fresh from Supabase immediately before checking
-    // the cap, instead of trusting the cache. This narrows but cannot fully close the race across
-    // two different concurrent admins, since there is no server-side atomic check (no
-    // Trading_Bot/server.js change was made for this) — documented as a known Slice 2 limitation.
-    async function submitEquityExit(postId) {
-        const pctEl = document.getElementById(`eq-exit-pct-${postId}`);
-        const priceEl = document.getElementById(`eq-exit-price-${postId}`);
-        const labelEl = document.getElementById(`eq-exit-label-${postId}`);
-        const btn = document.getElementById(`eq-exit-send-${postId}`);
-        const pct = parseFloat(pctEl.value);
-        const price = parseFloat(priceEl.value);
-        const label = (labelEl.value || '').trim().replace(/\]/g, '');
-        if (!(pct > 0 && pct <= 100)) { alert('Enter a valid exit percentage (1-100).'); return; }
-        if (!(price > 0)) { alert('Enter a valid, positive actual exit price.'); return; }
-        if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
-        try {
-            const freshReplies = await sbFetch(`posts?is_deleted=eq.false&parent_id=eq.${postId}&order=sent_at.desc&limit=500`, { method: 'GET' });
-            const st = getEquityTradeState(freshReplies);
-            if (st.cumExit + pct > 100) { alert(`Cumulative exits cannot exceed 100%. ${st.cumExit}% already exited — enter at most ${100 - st.cumExit}%.`); return; } // BRD §6.5
-            const content = `[EQ_EXIT:${pct}:${price}:${label}]`;
-            await sbFetch('posts', {
-                method: 'POST',
-                body: JSON.stringify({ content, post_type: 'follow_up', audience: 'all', allow_sharing: false, is_deleted: false, parent_id: postId, sent_at: new Date().toISOString() })
-            });
-            closeEquityTradeDetail();
-            fetchEquityTradeAlerts();
-        } catch (e) {
-            console.error('Equity exit record failed:', e);
-            alert('Failed to save. Check connection.');
-        } finally {
-            if (btn) { btn.disabled = false; btn.textContent = 'Record Exit →'; }
-        }
-    }
-
-    async function submitEquityCmpUpdate(postId) {
-        const priceEl = document.getElementById(`eq-cmp-price-${postId}`);
-        const price = parseFloat(priceEl.value);
-        if (!(price > 0)) { alert('Enter a valid, positive price.'); return; }
-        try {
-            await sbFetch('posts', {
-                method: 'POST',
-                body: JSON.stringify({ content: `[EQ_CMP:${price}]`, post_type: 'follow_up', audience: 'all', allow_sharing: false, is_deleted: false, parent_id: postId, sent_at: new Date().toISOString() })
-            });
-            closeEquityTradeDetail();
-            fetchEquityTradeAlerts();
-        } catch (e) {
-            console.error('Equity CMP update failed:', e);
-            alert('Failed to save. Check connection.');
-        }
-    }
-
-    // checkpoint step25_equitycash_slice3 (2026-12-28): helper shared by submitEquityCancel/
-    // submitEquityClose — BRD §6.6: remarks are mandatory when the selected reason is "Other",
-    // optional (Cancel) or always mandatory regardless of reason (Close — "Remarks are
-    // mandatory for Other" is Close's own wording, but Close's own BRD text has no stated
-    // remarks-optional case for non-Other reasons either; kept consistent with Cancel's
-    // documented rule: mandatory only for Other, optional otherwise, since BRD does not state a
-    // stricter rule for Close beyond the Other case).
-    function _eqReasonAndRemarks(postId, kind) {
-        const reasonEl = document.getElementById(`eq-${kind}-reason-${postId}`);
-        const remarksEl = document.getElementById(`eq-${kind}-remarks-${postId}`);
-        const reason = reasonEl.value;
-        const remarks = (remarksEl.value || '').trim().replace(/[:\]]/g, '');
-        if (reason === 'Other' && !remarks) { alert("Remarks are mandatory when the reason is 'Other'."); return null; }
-        return { reason, remarks };
-    }
-
-    // BRD §6.6: Cancel Trade — pre-entry only, exactly one reason from the fixed list, no price
-    // (never-triggered trades show no artificial P&L, consistent with getEquityPnl() already
-    // returning null without an Actual Entry).
-    async function submitEquityCancel(postId) {
-        const rr = _eqReasonAndRemarks(postId, 'cancel');
-        if (!rr) return;
-        const btn = document.getElementById(`eq-cancel-send-${postId}`);
-        if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
-        try {
-            await sbFetch('posts', {
-                method: 'POST',
-                body: JSON.stringify({ content: `[EQ_CANCEL:${rr.reason.replace(/:/g, '')}:${rr.remarks}]`, post_type: 'follow_up', audience: 'all', allow_sharing: false, is_deleted: false, parent_id: postId, sent_at: new Date().toISOString() })
-            });
-            closeEquityTradeDetail();
-            fetchEquityTradeAlerts();
-        } catch (e) {
-            console.error('Equity cancel failed:', e);
-            alert('Failed to save. Check connection.');
-        } finally {
-            if (btn) { btn.disabled = false; btn.textContent = 'Cancel Trade →'; }
-        }
-    }
-
-    // BRD §6.6: Close Trade — Active trades only, exactly one reason from the fixed list, and a
-    // final exit price (Codex Round 1/Slice 2 made EQ_CLOSE's price mandatory — see that
-    // report's finding 5 — this is where that price is actually supplied).
-    async function submitEquityClose(postId) {
-        const rr = _eqReasonAndRemarks(postId, 'close');
-        if (!rr) return;
-        const priceEl = document.getElementById(`eq-close-price-${postId}`);
-        const price = parseFloat(priceEl.value);
-        if (!(price > 0)) { alert('Enter a valid, positive final exit price.'); return; }
-        const btn = document.getElementById(`eq-close-send-${postId}`);
-        if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
-        try {
-            await sbFetch('posts', {
-                method: 'POST',
-                body: JSON.stringify({ content: `[EQ_CLOSE:${price}:${rr.reason.replace(/:/g, '')}:${rr.remarks}]`, post_type: 'follow_up', audience: 'all', allow_sharing: false, is_deleted: false, parent_id: postId, sent_at: new Date().toISOString() })
-            });
-            closeEquityTradeDetail();
-            fetchEquityTradeAlerts();
-        } catch (e) {
-            console.error('Equity close failed:', e);
-            alert('Failed to save. Check connection.');
-        } finally {
-            if (btn) { btn.disabled = false; btn.textContent = 'Close Trade →'; }
-        }
-    }
-
-    // BRD §6.2: "If a candle-based trade's target levels are crossed before entry triggers, mark
-    // the trade Not Traded/Skipped." No reason list specified for this action in the BRD (unlike
-    // Cancel/Close) — a single confirmation action, pre-entry only. The button itself is only
-    // shown for Candle-based trades with a target (see openEquityTradeDetail's notTradedEligible
-    // gate, Codex Round 1/Slice 3 finding) - this dialog has the admin explicitly attest to the
-    // specific BRD condition, since there is no live price feed to verify it automatically.
-    async function submitEquityNotTraded(postId) {
-        if (!confirm("Confirm: this trade's target level(s) were crossed BEFORE entry triggered (BRD §6.2). Mark Not Traded / Skipped? This cannot be undone from here.")) return;
-        try {
-            await sbFetch('posts', {
-                method: 'POST',
-                body: JSON.stringify({ content: '[EQ_NOTTRADED]', post_type: 'follow_up', audience: 'all', allow_sharing: false, is_deleted: false, parent_id: postId, sent_at: new Date().toISOString() })
-            });
-            closeEquityTradeDetail();
-            fetchEquityTradeAlerts();
-        } catch (e) {
-            console.error('Equity not-traded mark failed:', e);
-            alert('Failed to save. Check connection.');
-        }
-    }
-
-    // checkpoint step25_equitycash_step26 (2026-12-28): BRD §6.2 - Pending-only entry-field edit
-    // (entry condition, trigger price, candle timeframe, saved together as one marker). Same
-    // validation family as sendNewEquityAlert(): positive entry; the already-satisfied check
-    // (skipped for Candle-based, same reasoning as at creation — BRD §6.2 ties candle triggers
-    // to a completed candle close, not a raw CMP snapshot); and a consistency check against the
-    // trade's EXISTING SL, so an edit can never leave the trade's own SL on the wrong side of
-    // its (possibly revised) entry price.
-    async function submitEquityEditEntry(postId) {
-        const post = _eqPostCache[postId];
-        if (!post) return;
-        const f = extractEquityTradeFields(post.content);
-        const mode = document.getElementById(`eq-edit-mode-${postId}`).value;
-        const entry = parseFloat(document.getElementById(`eq-edit-entry-${postId}`).value);
-        const isCandle = mode === 'Candle-based';
-        const candleTf = isCandle ? document.getElementById(`eq-edit-candle-tf-${postId}`).value : '';
-        const cmp = parseFloat(document.getElementById(`eq-edit-cmp-${postId}`).value);
-
-        if (!(entry > 0)) { alert('Enter a valid, positive trigger price.'); return; }
-        if (!isCandle) {
-            if (!(cmp > 0)) { alert('Enter the current market price, to validate the entry condition is not already satisfied.'); return; }
-            if ((mode === 'Above' || mode === 'Crosses Above') && cmp >= entry) { alert(`Entry condition already satisfied: CMP ₹${cmp} is already at/above the entry ₹${entry}.`); return; }
-            if ((mode === 'Below' || mode === 'Crosses Below') && cmp <= entry) { alert(`Entry condition already satisfied: CMP ₹${cmp} is already at/below the entry ₹${entry}.`); return; }
-        }
-
-        const btn = document.getElementById(`eq-edit-entry-send-${postId}`);
-        if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
-        try {
-            // Codex Round 1 (Step 26) finding 4, and Round 2 finding 1: the detail view's cached
-            // replies could be stale by the time Save is pressed - if the trade triggered in the
-            // meantime, BRD §6.2 says entry fields are no longer editable; if its SL was revised
-            // in the meantime, the SL-direction check must run against that NEW value, not the
-            // one cached when the form opened (Round 1's fix re-fetched for the Pending check but
-            // still validated SL direction against the stale cache - fixed here by moving that
-            // check to use the freshly-fetched state too). Re-fetches fresh replies and re-checks
-            // both immediately before posting, the same stale-cache mitigation already applied to
-            // submitEquityExit() in Slice 2.
-            const freshReplies = await sbFetch(`posts?is_deleted=eq.false&parent_id=eq.${postId}&order=sent_at.desc&limit=500`, { method: 'GET' });
-            const freshState = getEquityTradeState(freshReplies);
-            if (freshState.state !== 'Pending') { alert('This trade is no longer Pending — entry fields can no longer be edited (BRD §6.2).'); return; }
-            const currentSL = freshState.currentSL != null ? freshState.currentSL : f.sl;
-            if (currentSL != null) {
-                if (f.action === 'BUY' && !(currentSL < entry)) { alert(`This trade's existing Stop Loss (₹${currentSL}) must stay below the entry price for a BUY. Revise the SL first, or choose a different entry price.`); return; }
-                if (f.action === 'SELL' && !(currentSL > entry)) { alert(`This trade's existing Stop Loss (₹${currentSL}) must stay above the entry price for a SELL. Revise the SL first, or choose a different entry price.`); return; }
-            }
-            await sbFetch('posts', {
-                method: 'POST',
-                body: JSON.stringify({ content: `[EQ_EDIT_ENTRY:${mode}:${entry}:${candleTf}]`, post_type: 'follow_up', audience: 'all', allow_sharing: false, is_deleted: false, parent_id: postId, sent_at: new Date().toISOString() })
-            });
-            closeEquityTradeDetail();
-            fetchEquityTradeAlerts();
-        } catch (e) {
-            console.error('Equity entry edit failed:', e);
-            alert('Failed to save. Check connection.');
-        } finally {
-            if (btn) { btn.disabled = false; btn.textContent = 'Save Changes →'; }
-        }
-    }
-
-    // checkpoint step25_equitycash_step26 (2026-12-28): BRD §6.3 - "Current SL may be changed
-    // manually by Admin... Every Current SL change requires explicit Save and records old/new
-    // values." Available on Pending or Active trades (design track's A3 spec). Validated against
-    // whichever entry price currently applies (Actual Entry once triggered, else the resolved
-    // Pending entry price) so a revision can't flip the trade's own BUY/SELL SL-direction
-    // invariant.
-    async function submitEquitySlRevision(postId) {
-        const post = _eqPostCache[postId];
-        if (!post) return;
-        const replies = _eqReplyCache[postId] || [];
-        const f = extractEquityTradeFields(post.content);
-        const st = getEquityTradeState(replies);
-        const newSL = parseFloat(document.getElementById(`eq-sl-new-${postId}`).value);
-        if (!(newSL > 0)) { alert('Enter a valid, positive Stop Loss.'); return; }
-        const cef = getEquityCurrentEntryFields(f, st);
-        const refEntry = st.actualEntry != null ? st.actualEntry : cef.entry;
-        // Codex Round 1 (Step 26) finding 5: a null refEntry silently skipped the direction
-        // check entirely, letting any positive SL through unchecked. Blocked instead — there is
-        // no case where a real trade should have no resolvable entry price at all.
-        if (refEntry == null) { alert('Cannot validate: no entry price could be resolved for this trade.'); return; }
-        if (f.action === 'BUY' && !(newSL < refEntry)) { alert('For a BUY, Stop Loss must be below the entry price.'); return; }
-        if (f.action === 'SELL' && !(newSL > refEntry)) { alert('For a SELL, Stop Loss must be above the entry price.'); return; }
-        const btn = document.getElementById(`eq-sl-send-${postId}`);
-        if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
-        try {
-            await sbFetch('posts', {
-                method: 'POST',
-                body: JSON.stringify({ content: `[EQ_SL:${newSL}]`, post_type: 'follow_up', audience: 'all', allow_sharing: false, is_deleted: false, parent_id: postId, sent_at: new Date().toISOString() })
-            });
-            closeEquityTradeDetail();
-            fetchEquityTradeAlerts();
-        } catch (e) {
-            console.error('Equity SL revision failed:', e);
-            alert('Failed to save. Check connection.');
-        } finally {
-            if (btn) { btn.disabled = false; btn.textContent = 'Save SL →'; }
-        }
-    }
-
-    // checkpoint step25_equitycash_step26 (2026-12-28): BRD §6.4 - "Admin can set or change
-    // holding type between Intraday and Overnight while the trade is active" (and, per the
-    // design track's A3 spec, while Pending too). A simple toggle, not a form - the button's own
-    // label already shows which value it will switch TO (see openEquityTradeDetail).
-    async function submitEquityHoldingToggle(postId) {
-        const post = _eqPostCache[postId];
-        if (!post) return;
-        const replies = _eqReplyCache[postId] || [];
-        const f = extractEquityTradeFields(post.content);
-        const st = getEquityTradeState(replies);
-        // Codex Round 1 (Step 26) finding 3: BRD §6.4 restricts holding-type changes to "while
-        // the trade is active" — guarded here too, not just by the button's own visibility, in
-        // case this is ever called with a stale Pending-trade reference.
-        if (st.state !== 'Active') { alert('Holding type can only be changed while the trade is Active.'); return; }
-        const current = st.holding || f.holding || 'Overnight';
-        const next = current === 'Overnight' ? 'Intraday' : 'Overnight';
-        if (!confirm(`Switch holding type to ${next}?`)) return;
-        try {
-            await sbFetch('posts', {
-                method: 'POST',
-                body: JSON.stringify({ content: `[EQ_HOLDTYPE:${next}]`, post_type: 'follow_up', audience: 'all', allow_sharing: false, is_deleted: false, parent_id: postId, sent_at: new Date().toISOString() })
-            });
-            closeEquityTradeDetail();
-            fetchEquityTradeAlerts();
-        } catch (e) {
-            console.error('Equity holding toggle failed:', e);
-            alert('Failed to save. Check connection.');
-        }
-    }
-
     // ── EQUITY/CASH ACTIVITY TIMELINE — M3 (Step 25 Slice 3) ─────────────────
-    // checkpoint step25_equitycash_slice3 (2026-12-28): per the design track's M3 spec — "only
-    // meaningful business events are shown... CMP polling, API failures, and other internal
-    // technical events are never included, and Admin manual-exit initiation is never disclosed."
-    // [EQ_CMP:...] (display-only CMP refresh) is deliberately excluded here, same rule BRD §6.5
-    // already applies to exits (never disclosing Admin's involvement) — this timeline shows WHAT
-    // happened, never WHO recorded it.
-    function getEquityTimeline(post, f, replies) {
-        const events = [{ label: 'Trade Published', detail: `${f.action || ''} ${sanitizeHtml(f.stock || '')} · ${sanitizeHtml(f.entryMode || '')} ₹${f.entry ?? '—'}`, time: post.sent_at || post.created_at }];
-        // checkpoint step25_equitycash_step26 (2026-12-28): tracks the running "current" entry
-        // fields as the loop progresses (oldest-first) so each edit event can show its own old→
-        // new values — BRD §6.2's "old/new audit records" requirement (now including candle
-        // timeframe, Codex Round 1/Step 26 finding 2 — it was omitted from the audit detail).
-        // hasTriggered mirrors getEquityTradeState()'s own Pending-only guard exactly (Codex
-        // Round 1/Step 26 finding 4): without it, a stray edit_entry event that arrives after a
-        // trigger — which the state function already correctly ignores — would still show here
-        // as if it had taken effect, which it did not.
-        let runningMode = f.entryMode, runningEntry = f.entry, runningCandleTf = f.candleTimeframe, hasTriggered = false;
-        [...(replies || [])].reverse().forEach(r => {
-            const p = parseEquityFollowUp(r.content || '');
-            const time = r.sent_at || r.created_at;
-            if (p.type === 'triggered') { events.push({ label: 'Entry Triggered', detail: `at ₹${p.price}`, time }); hasTriggered = true; }
-            else if (p.type === 'sl_revised') events.push({ label: 'Stop Loss Revised', detail: `to ₹${p.price}`, time });
-            else if (p.type === 'exit') events.push({ label: 'Exit Recorded', detail: `${p.exitPct}% at ₹${p.price}${p.exitLabel ? ' — ' + sanitizeHtml(p.exitLabel) : ''}`, time });
-            else if (p.type === 'holdtype') events.push({ label: 'Holding Type Changed', detail: `to ${sanitizeHtml(p.holding)}`, time });
-            else if (p.type === 'cancelled') events.push({ label: 'Trade Cancelled', detail: sanitizeHtml(p.reasonCode || ''), time });
-            else if (p.type === 'closed') events.push({ label: 'Trade Closed', detail: `${sanitizeHtml(p.reasonCode || '')} · final ₹${p.price}`, time });
-            else if (p.type === 'not_traded') events.push({ label: 'Marked Not Traded / Skipped', detail: '', time });
-            else if (p.type === 'edit_entry' && !hasTriggered) {
-                const tfChanged = p.candleTimeframe !== runningCandleTf;
-                events.push({ label: 'Entry Details Revised', detail: `${sanitizeHtml(runningMode || '—')} ₹${runningEntry ?? '—'}${tfChanged ? ' (' + sanitizeHtml(runningCandleTf || 'no timeframe') + ')' : ''} → ${sanitizeHtml(p.entryMode || '—')} ₹${p.price}${tfChanged ? ' (' + sanitizeHtml(p.candleTimeframe || 'no timeframe') + ')' : ''}`, time });
-                runningMode = p.entryMode; runningEntry = p.price; runningCandleTf = p.candleTimeframe;
-            }
-            // cmp_update intentionally excluded — display-only, not a business event
-        });
-        return events;
-    }
+    // checkpoint admin_placement_correction (2026-12-29): getEquityTimeline moved verbatim to
+    // UAT/trade_unlock_shared.js (with its own internal escape helper, since that module can't
+    // assume uat.html's sanitizeHtml() exists in every page that loads it), imported above.
 
     function openEquityTimeline(postId) {
         const post = _eqPostCache[postId];
@@ -6834,7 +6181,6 @@ adjusted-entry if-branch, with the maxPrice branch restored as its else-if. -->
     // ── EQUITY/CASH (Step 25, BRD v1.3.1 §6/§9/§10) ──────────────────────────
     // checkpoint step25_equitycash (2026-12-28): Slice 1 — own instrument sub-tab, own quick-post
     // compose, own member-facing table. See the Step 25 scoping note for the full slice plan.
-    let _eaAction = 'BUY';
     function selectTradeInstrumentSubtab(which) {
         const optBtn = document.getElementById('ta-subtab-options-btn');
         const eqBtn  = document.getElementById('ta-subtab-equity-btn');
@@ -6850,122 +6196,6 @@ adjusted-entry if-branch, with the maxPrice branch restored as its else-if. -->
             btn.style.color = on ? '#fff' : 'var(--text-main)';
         });
         if (!isOptions && !document.getElementById('equity-alert-container').dataset.loaded) fetchEquityTradeAlerts();
-    }
-
-    function selectEaAction(action) {
-        _eaAction = action;
-        const buyBtn = document.getElementById('ea-buy-btn');
-        const sellBtn = document.getElementById('ea-sell-btn');
-        if (action === 'BUY') {
-            if (buyBtn) { buyBtn.style.background = '#dcfce7'; buyBtn.style.color = '#15803d'; }
-            if (sellBtn) { sellBtn.style.background = '#fff'; sellBtn.style.color = '#6b7280'; }
-        } else {
-            if (sellBtn) { sellBtn.style.background = '#fee2e2'; sellBtn.style.color = '#b91c1c'; }
-            if (buyBtn) { buyBtn.style.background = '#fff'; buyBtn.style.color = '#6b7280'; }
-        }
-    }
-
-    function toggleNewEquityAlertBox() {
-        const box = document.getElementById('new-equity-alert-box');
-        if (!box) return;
-        box.style.display = box.style.display === 'none' ? 'block' : 'none';
-    }
-
-    // Source-hierarchy reconciliation (owner decision, 28 Dec 2026): previously this field-
-    // disabling IIFE enforced "T2 requires T1" at the UI layer. The approved design_prototype
-    // (A2 spec) requires target fields to be genuinely independent/always-enabled at the
-    // presentation layer; the BRD v1.3.1 §6.1 dependency rule itself is unchanged and still
-    // governs — moved to a submission-time check only, in sendNewEquityAlert() below
-    // ("T2 requires T1" alert). T3 input isn't offered in this slice at all, per the scoping note.
-
-    // Codex Round 1 finding: the original version only checked fields were non-empty — BRD
-    // §6.1/§6.3 also require validating the setup against market data at publication, blocking
-    // an already-satisfied entry condition, and validating targets against direction/entry.
-    // All of the checks below run BEFORE posting; none of them are a live, continuously-polled
-    // check (there is no live stock CMP feed in this slice, see §2d of the implementation
-    // report) — they are a one-time validation at the moment of publication, using the
-    // admin-supplied Publication CMP as the permitted manual fallback BRD §6.1 itself allows
-    // when no live market data is available.
-    async function sendNewEquityAlert() {
-        const stock   = (document.getElementById('ea-stock').value || '').trim().toUpperCase();
-        const mode    = document.getElementById('ea-entry-mode').value;
-        const entry   = parseFloat(document.getElementById('ea-entry').value);
-        const pubCmp  = parseFloat(document.getElementById('ea-pub-cmp').value);
-        const sl      = parseFloat(document.getElementById('ea-sl').value);
-        const t1Raw   = (document.getElementById('ea-t1').value || '').trim();
-        const t2Raw   = (document.getElementById('ea-t2').value || '').trim();
-        const t1      = t1Raw ? parseFloat(t1Raw) : null;
-        const t2      = t2Raw ? parseFloat(t2Raw) : null;
-        const holding = document.getElementById('ea-holding').value;
-        const reason  = (document.getElementById('ea-reason').value || '').trim();
-        // checkpoint step25_equitycash_slice3 (2026-12-28): only read/validated when Candle-
-        // based is selected — BRD §6.2's fixed 5m/15m/30m/Daily/Weekly list (the <select>'s own
-        // option set already constrains this; no free text is possible).
-        const isCandle = mode === 'Candle-based';
-        const candleTf = isCandle ? document.getElementById('ea-candle-tf').value : null;
-
-        if (!stock) { alert('Select a stock.'); return; }
-        if (!(entry > 0)) { alert('Enter a valid, positive entry price.'); return; }
-        if (!(pubCmp > 0)) { alert('Enter the current market price (Publication CMP). BRD §6.1: required when no live market data feed is available.'); return; }
-        if (!(sl > 0))    { alert('Enter a valid, positive Stop Loss.'); return; }
-        if (t1Raw && !(t1 > 0)) { alert('T1 must be a valid, positive price.'); return; }
-        if (t2Raw && !(t2 > 0)) { alert('T2 must be a valid, positive price.'); return; }
-        if (t2Raw && !t1Raw) { alert('T2 requires T1.'); return; } // BRD §6.1
-
-        // BRD §6.1: "do not publish if the entry condition has already been satisfied" —
-        // checked against the admin-supplied Publication CMP, the only market-data reference
-        // this slice has. Not applicable to Candle-based entries: BRD §6.2 ties candle-based
-        // triggering to a completed candle CLOSE, not a raw CMP-vs-entry comparison, so there is
-        // no equivalent "already satisfied" check to run against a single CMP snapshot here.
-        if (!isCandle && (mode === 'Above' || mode === 'Crosses Above') && pubCmp >= entry) {
-            alert(`Entry condition already satisfied: CMP ₹${pubCmp} is already at/above the entry ₹${entry}.`); return;
-        }
-        if (!isCandle && (mode === 'Below' || mode === 'Crosses Below') && pubCmp <= entry) {
-            alert(`Entry condition already satisfied: CMP ₹${pubCmp} is already at/below the entry ₹${entry}.`); return;
-        }
-
-        // BRD §6.3 — direction-aware SL/target validation (BUY: SL below entry, targets above
-        // entry and increasing; SELL: mirrored).
-        if (_eaAction === 'BUY') {
-            if (!(sl < entry)) { alert('For a BUY, Stop Loss must be below the entry price.'); return; }
-            if (t1Raw && !(t1 > entry)) { alert('For a BUY, T1 must be above the entry price.'); return; }
-            if (t2Raw && !(t2 > t1)) { alert('For a BUY, T2 must be above T1.'); return; }
-        } else {
-            if (!(sl > entry)) { alert('For a SELL, Stop Loss must be above the entry price.'); return; }
-            if (t1Raw && !(t1 < entry)) { alert('For a SELL, T1 must be below the entry price.'); return; }
-            if (t2Raw && !(t2 < t1)) { alert('For a SELL, T2 must be below T1.'); return; }
-        }
-
-        const targets = [];
-        if (t1Raw) targets.push(`T1=${t1}`);
-        if (t2Raw) targets.push(`T2=${t2}`);
-        let content = `[EQUITY_TRADE]\nStock: ${stock}\nAction: ${_eaAction}\nEntry Mode: ${mode}\nEntry Price: ${entry}\nSL: ${sl}`;
-        if (targets.length) content += `\nTargets: ${targets.join(',')}`;
-        if (isCandle) content += `\nCandle Timeframe: ${candleTf}`;
-        content += `\nHolding: ${holding}\nPublication CMP: ${pubCmp}`;
-        if (reason) content += `\nReason: ${reason}`;
-        const btn = document.getElementById('new-equity-alert-send-btn');
-        btn.disabled = true; btn.textContent = 'Posting...';
-        try {
-            await sbFetch('posts', {
-                method: 'POST',
-                body: JSON.stringify({
-                    content, post_type: 'trade_alert', audience: 'all',
-                    allow_sharing: true, is_deleted: false, sent_at: new Date().toISOString()
-                })
-            });
-            ['ea-stock','ea-entry','ea-pub-cmp','ea-sl','ea-t1','ea-t2','ea-reason'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
-            document.getElementById('ea-entry-mode').value = 'Above';
-            document.getElementById('ea-candle-row').style.display = 'none';
-            selectEaAction('BUY');
-            toggleNewEquityAlertBox();
-            btn.disabled = false; btn.textContent = 'Post Trade →';
-            fetchEquityTradeAlerts();
-        } catch(e) {
-            console.error('Equity trade post failed:', e);
-            alert('Failed to post. Check connection.');
-            btn.disabled = false; btn.textContent = 'Post Trade →';
-        }
     }
 
     // ── ADMIN UPDATES COMPOSE (general posts + live banners) ─────────────────
