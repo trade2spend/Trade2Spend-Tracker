@@ -308,9 +308,16 @@
   // entry condition, trigger price and candle timeframe. Changes require explicit Save,
   // validation, old/new audit records and member notification." One combined marker (BRD's own
   // wording implies a single Save updates all three together) - entryMode values are from a
-  // fixed set (Above/Below/Crosses Above/Crosses Below/Candle-based), never containing a colon,
-  // so the colon-delimited format is safe. candleTimeframe is empty string when not applicable
-  // (price-based modes).
+  // fixed set, never containing a colon, so the colon-delimited format is safe. candleTimeframe
+  // is empty string when not applicable (price-based modes).
+  // checkpoint equitycash_candle_condition_persistence (2026-12-29): "Closes Above"/"Closes
+  // Below" added to the enum, additively — distinct, persisted Candle-based conditions (BRD
+  // §6.2's own candle-based entry concept, previously collapsed into one generic "Candle-based"
+  // value with no directional data). "Candle-based" itself is NOT removed from the enum: it
+  // remains valid so every already-persisted record using it keeps parsing exactly as before,
+  // unreinterpreted. New Equity/Cash admin creations now use Closes Above/Closes Below instead;
+  // Candle-based stays readable (and still explicitly offered, unchanged, in the Manage/Edit
+  // Entry picker) purely for backward compatibility with existing UAT records.
   // [EQ_EDIT_ENTRY:<entryMode>:<entryPrice>:<candleTimeframe>]
   function parseEquityFollowUp(content) {
     const r = { type:null, price:null, exitPct:null, exitLabel:null, holding:null, reasonCode:null, remarks:null, entryMode:null, candleTimeframe:null };
@@ -343,7 +350,7 @@
     // modes is still a worthwhile tightening - matches EQ_HOLDTYPE's own existing
     // (Intraday|Overnight) allowlist pattern immediately above, rather than being the one
     // Equity/Cash marker that accepts free text for a field that only ever has 5 valid values.
-    else if ((m = c.match(/^\[EQ_EDIT_ENTRY:(Above|Below|Crosses Above|Crosses Below|Candle-based):(\d+(?:\.\d+)?):([^\]]*)\]$/))) { r.type='edit_entry'; r.entryMode=m[1]; r.price=parseFloat(m[2]); r.candleTimeframe=m[3]||null; }
+    else if ((m = c.match(/^\[EQ_EDIT_ENTRY:(Above|Below|Crosses Above|Crosses Below|Candle-based|Closes Above|Closes Below):(\d+(?:\.\d+)?):([^\]]*)\]$/))) { r.type='edit_entry'; r.entryMode=m[1]; r.price=parseFloat(m[2]); r.candleTimeframe=m[3]||null; }
     return r;
   }
 
@@ -495,6 +502,14 @@
     return { pnlPts, pnlRs, pnlPct, isFinal: state.state === 'Closed' };
   }
 
+  // checkpoint equitycash_candle_condition_persistence (2026-12-29): single canonical
+  // "is this entry mode some form of candle-based condition" check, so admin_uat.html's create
+  // form and Manage/Edit-Entry panel (and anything else that needs it) never diverge on which
+  // strings count — recognizes the legacy generic value and both new distinct directional ones.
+  function isEquityCandleEntryMode(entryMode) {
+    return entryMode === 'Candle-based' || entryMode === 'Closes Above' || entryMode === 'Closes Below';
+  }
+
   function getEquityTargetsAchieved(f, replies) {
     const dirMult = f.action === 'SELL' ? -1 : 1;
     const exitPrices = [];
@@ -547,6 +562,7 @@
     getEquityEffectivePrice,
     getEquityPnl,
     getEquityTargetsAchieved,
+    isEquityCandleEntryMode,
     getEquityTimeline,
     EQUITY_PNL_BASELINE_QTY
   };
