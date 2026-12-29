@@ -756,8 +756,13 @@ UI is left in place, not removed (see the implementation report for why). -->
       <span class="aib-label">Bot</span>
     </button>
   </div>
-</div>
 
+<!-- checkpoint admin_placement_correction (2026-12-29): fix — this card used to sit one div
+level too shallow (a sibling of #options-admin-subtab instead of a child of it), because the
+wrapper's matching close landed right above, immediately after the action-icon-row, before this
+card. That made the card render unconditionally regardless of which sub-tab was selected. The
+extra closing div that used to be here was removed; #options-admin-subtab now stays open through
+this card and is properly closed by the (pre-existing) closing div right after it. -->
 <!-- FOLLOW-UP CARD -->
 <div class="card" style="margin-top:0;">
   <div class="card-title"><span class="card-title-dot"></span>Post Follow-up to Members</div>
@@ -896,6 +901,7 @@ the exact same shared functions UAT/uat.html uses, from trade_unlock_shared.js. 
   </div>
 </div>
 <!-- /equity-admin-subtab -->
+</div>
 </div>
 
 <!-- GENERAL TAB -->
