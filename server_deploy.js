@@ -142,6 +142,7 @@ const _DISABLE_STORAGE_STATUS      = !!process.env.DISABLE_STORAGE_STATUS;
 const _DISABLE_APPLY_FIX           = !!process.env.DISABLE_APPLY_FIX;
 const _DISABLE_PROMOTE_UAT         = !!process.env.DISABLE_PROMOTE_UAT;
 const _DISABLE_CHART_ANALYSE       = !!process.env.DISABLE_CHART_ANALYSE;
+const _DISABLE_EQUITY_CMP_LOOKUP   = !!process.env.DISABLE_EQUITY_CMP_LOOKUP; // checkpoint equitycash_cmp_lookup (2026-12-29)
 const _DISABLE_REPORT_ISSUE        = !!process.env.DISABLE_REPORT_ISSUE;
 const _TELEGRAM_INBOUND_LOCKED = true; // checkpoint piece5_telegram_inbound_lockdown (2026-12-12) —
 // blocks every inbound Telegram command/button except Kill Switch and Admin PIN reset.
@@ -227,6 +228,9 @@ const _adminPinAttempts   = new Map(); // deviceId -> wrong-attempt count (in-me
 const _adminSessionTokens = new Map(); // token -> { deviceId, expiresAt }
 const _adminDeviceTokens  = new Map(); // deviceId -> token (reverse index; keeps the map bounded to the device-slot cap)
 const ADMIN_TOKEN_TTL_MS  = 8 * 60 * 60 * 1000; // matches the existing TOTP session window
+// checkpoint equitycash_cmp_lookup (2026-12-29) — token -> last /equity-cmp-lookup call timestamp.
+// Keyed by the admin session token itself (not IP), per that feature's own rate-limit design.
+const _equityCmpLastCall = new Map();
 
 function _issueAdminToken(deviceId) {
   const old = _adminDeviceTokens.get(deviceId);
@@ -5917,6 +5921,126 @@ const server = http.createServer(async (req, res) => {
       baseUrl,
       responsePreview: body.slice(0, 300)
     }));
+  }
+
+  // ── EQUITY/CASH PRE-PUBLICATION CMP LOOKUP (checkpoint equitycash_cmp_lookup, 2026-12-29) ──
+  // Approved as "Option B" in Trade2Spend_EquityCash_CMP_Lookup_Architecture_Security_Assessment.md:
+  // a narrow Production-side lookup, reusing the existing Kotak session/token/pacer, callable by
+  // UAT's admin_uat.html via the SAME existing admin session-token mechanism every other gated
+  // endpoint already uses (no new credential, no new trust mechanism — see that report's §2/§3).
+  // GET /equity-cmp-lookup?symbol=<SYMBOL>, header x-t2s-secret: <token>.
+  //
+  // Condition 1 (owner-approved): the symbol allowlist is its OWN explicit server-side check,
+  // not merely "present in _scripMasterCM" (that map is far broader — essentially all NSE EQ
+  // symbols). This list is a deliberate, manual duplicate of admin_uat.html's eqa-stock dropdown
+  // (48 symbols) — if that dropdown's stock list is ever changed, this list must be updated too;
+  // it is not derived dynamically from the client on purpose (a server-side allowlist that trusted
+  // a client-supplied list would not be an allowlist at all).
+  const EQUITY_CMP_ALLOWLIST = new Set([
+    'RELIANCE','TCS','INFY','HDFCBANK','ICICIBANK','SBIN','ITC','LT','AXISBANK','KOTAKBANK',
+    'BHARTIARTL','HINDUNILVR','BAJFINANCE','MARUTI','SUNPHARMA','TITAN','ASIANPAINT','WIPRO',
+    'ULTRACEMCO','NESTLEIND','ADANIENT','ADANIPORTS','TATAMOTORS','TATASTEEL','JSWSTEEL','M&M',
+    'POWERGRID','NTPC','ONGC','COALINDIA','HCLTECH','TECHM','DRREDDY','CIPLA','DIVISLAB',
+    'BRITANNIA','HEROMOTOCO','BAJAJ-AUTO','EICHERMOT','GRASIM','UPL','INDUSINDBK','BAJAJFINSV',
+    'APOLLOHOSP','HINDALCO','SBILIFE','HDFCLIFE','SHREECEM'
+  ]);
+  // Condition 3 (owner-approved): keyed by the admin session token itself, not by IP — every
+  // caller here is already authenticated by the time this check runs, so the token is a strictly
+  // better, spoof-resistant key than _pinRate's existing unvalidated X-Forwarded-For header
+  // (server.js:195, not reused here on purpose). 1 request / 2 seconds per token.
+  const EQUITY_CMP_RATE_MS = 2000;
+
+  if (req.method === 'GET' && urlPath === '/equity-cmp-lookup') {
+    if (_DISABLE_EQUITY_CMP_LOOKUP) { _send503('/equity-cmp-lookup', res); return; }
+    const _eclKey = req.headers['x-t2s-secret'];
+    if (!_executeSecretValid(_eclKey)) {
+      res.writeHead(401, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+      return res.end(JSON.stringify({ ok: false, error: 'Unauthorized' }));
+    }
+    const _sendEcl = (status, obj) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }); res.end(JSON.stringify(obj)); };
+
+    const parsedUrl = new URL('https://x' + req.url);
+    // Codex-flagged (round 1): the assessment's §4 contract is "no query parameters beyond
+    // symbol" — the allowlist below already prevents any abuse even if extra params were
+    // silently ignored, but reject outright to match that contract exactly.
+    // Codex-flagged (round 2): this check must run BEFORE the rate-limit consumption below —
+    // otherwise a malformed request that gets rejected anyway still burns the caller's 2-second
+    // rate-limit window for no reason. Moved ahead of it for exactly that reason.
+    const _eclExtraParams = [...parsedUrl.searchParams.keys()].filter(k => k !== 'symbol');
+    if (_eclExtraParams.length) {
+      console.log(`[equity-cmp-lookup] not_allowed (unexpected query params: ${_eclExtraParams.join(',')})`);
+      return _sendEcl(200, { ok: false, reason: 'not_allowed' });
+    }
+
+    const nowMs = Date.now();
+    // Codex-flagged (round 1 review): without this, _equityCmpLastCall grows by one entry per
+    // distinct admin token ever issued and never shrinks. A token is guaranteed expired after
+    // ADMIN_TOKEN_TTL_MS, so any entry older than that can never matter for rate-limiting again —
+    // prune it. Cheap (map stays tiny in practice: max 2 live device slots at a time) and bounds
+    // growth to "distinct tokens issued in the last 8h," not "ever."
+    for (const [tok, ts] of _equityCmpLastCall) { if (nowMs - ts > ADMIN_TOKEN_TTL_MS) _equityCmpLastCall.delete(tok); }
+    const lastCall = _equityCmpLastCall.get(_eclKey) || 0;
+    if (nowMs - lastCall < EQUITY_CMP_RATE_MS) {
+      console.log('[equity-cmp-lookup] rate_limited');
+      return _sendEcl(200, { ok: false, reason: 'rate_limited' });
+    }
+    _equityCmpLastCall.set(_eclKey, nowMs);
+
+    const symbolRaw = (parsedUrl.searchParams.get('symbol') || '').trim().toUpperCase();
+    if (!symbolRaw || !EQUITY_CMP_ALLOWLIST.has(symbolRaw)) {
+      console.log(`[equity-cmp-lookup] not_allowed symbol=${symbolRaw}`);
+      return _sendEcl(200, { ok: false, symbol: symbolRaw, reason: 'not_allowed' });
+    }
+    if (!session.token) {
+      console.log(`[equity-cmp-lookup] no_session symbol=${symbolRaw}`);
+      return _sendEcl(200, { ok: false, symbol: symbolRaw, reason: 'no_session' });
+    }
+    const resolved = _scripMasterCM[symbolRaw];
+    if (!resolved) {
+      console.log(`[equity-cmp-lookup] unresolved_symbol symbol=${symbolRaw}`);
+      return _sendEcl(200, { ok: false, symbol: symbolRaw, reason: 'unresolved_symbol' });
+    }
+    try {
+      const baseUrl = session.baseUrl || DATA_URL;
+      const url = `${baseUrl}/script-details/1.0/quotes/neosymbol/nse_cm|${resolved}/all`;
+      // Condition 7 (owner-approved): priority=false — this new caller queues at the SAME
+      // priority as the Nifty-50 movers loop (fetchKotakNifty50LTPs), behind Options' own
+      // priority=true LTP polling, never ahead of it. Kotak's shared pacer pauses globally
+      // across ALL callers on a 429 (server.js:2308-2316) — this caller inherits that exactly
+      // like every other existing Kotak caller, nothing new here.
+      await kotakPacerAcquire(false);
+      const r = await ftKotak(url, {
+        headers: { 'Authorization': CONSUMER_KEY, 'Content-Type': 'application/json', 'neo-fin-key': 'neotradeapi' }
+      }, 5000);
+      if (r.status === 429) kotakPacerOn429();
+      if (!r.ok) {
+        console.log(`[equity-cmp-lookup] kotak_error symbol=${symbolRaw} status=${r.status}`);
+        return _sendEcl(200, { ok: false, symbol: symbolRaw, reason: 'kotak_error' });
+      }
+      const d = await r.json();
+      const item = Array.isArray(d?.data) ? d.data[0] : (Array.isArray(d) ? d[0] : d?.data || d);
+      const ltp = parseFloat(item?.ltp || 0);
+      const prevClose = parseFloat(item?.close || item?.prevClose || item?.prev_close || item?.ohlc?.close || 0);
+      if (!ltp) {
+        console.log(`[equity-cmp-lookup] kotak_error symbol=${symbolRaw} (no ltp in response)`);
+        return _sendEcl(200, { ok: false, symbol: symbolRaw, reason: 'kotak_error' });
+      }
+      // Condition 5 (owner-approved): marketOpen is returned as its OWN field, separate from
+      // fetchedAt — a market-closed last-close price must never look identical to a live tick
+      // just because fetchedAt is "now" (that was a real gap in this feature's first draft,
+      // caught in independent review). The client decides what to do with marketOpen:false;
+      // the server's job here is only to report the fact, not to decide if it's "fresh enough."
+      // Codex-flagged: compute once — calling isMarketHours() twice could disagree with itself
+      // for a request straddling the market-open/close boundary, making the logged value and the
+      // returned value inconsistent.
+      const _eclMarketOpen = isMarketHours();
+      console.log(`[equity-cmp-lookup] ok symbol=${symbolRaw} ltp=${ltp} marketOpen=${_eclMarketOpen}`);
+      return _sendEcl(200, { ok: true, symbol: symbolRaw, ltp, prevClose: prevClose || null, fetchedAt: new Date().toISOString(), marketOpen: _eclMarketOpen });
+    } catch(e) {
+      const isTimeout = /timed out|timeout|aborted/i.test(e.message || ''); // ftKotak's real timeout error is "Timed out after Nms" (server.js:2243)
+      console.log(`[equity-cmp-lookup] ${isTimeout ? 'timeout' : 'kotak_error'} symbol=${symbolRaw}: ${e.message}`);
+      return _sendEcl(200, { ok: false, symbol: symbolRaw, reason: isTimeout ? 'timeout' : 'kotak_error' });
+    }
   }
 
   // Debug — GET /debug
