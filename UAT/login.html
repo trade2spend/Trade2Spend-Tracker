@@ -1177,7 +1177,13 @@ async function processSetupPin(){
   else if(_logoutReason==='inactive'){localStorage.removeItem('t2s_uat_logout_reason');const _nEl=document.getElementById('mobile-err');if(_nEl){_nEl.textContent=_inactRemovedText()+' Enter your number and tap Continue to apply again.';_nEl.classList.add('show');}} // activity_stage3
 })();
 
-if('serviceWorker' in navigator){navigator.serviceWorker.register('../sw.js').catch(()=>{});}
+// checkpoint uat_sw_scope_fix (2026-12-30, owner-approved re-validation): this page lives at
+// /UAT/login_uat.html, so '../sw.js' resolved to the PRODUCTION service worker at root scope —
+// a member opening this page directly (without visiting uat.html first) installed Production's
+// cache/push worker site-wide. 'sw.js' resolves to /UAT/sw.js at /UAT/ scope, matching uat.html's
+// own (already-correct) registration at uat.html:6965. UAT-only change; Production's sw.js itself
+// and login.html's own registration are untouched.
+if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(()=>{});}
 // checkpoint pin_lock_countdown (2026-10-29, Codex-found) — the lock countdown's 1s interval
 // is only explicitly cleared in switchAccount(); several OTHER navigation-away paths in this
 // file (browseFree(), the setup-success redirect, etc.) didn't clear it. A real page
