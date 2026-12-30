@@ -825,7 +825,10 @@ list. A3 (Manage, #eq-admin-detail-box below) is unchanged — out of this corre
         and submitted. An unrecognized symbol fails gracefully at the existing CMP-lookup step
         (already-built "Symbol not resolved on the server" / manual-CMP-fallback path below) —
         no new failure mode introduced. -->
-        <input type="text" id="eqa-stock" list="eqa-stock-list" autocomplete="off" onchange="fetchEqaCmp()" placeholder="Type or select a stock…" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;color:var(--text);background:var(--bg2);outline:none;box-sizing:border-box;">
+        <!-- checkpoint equitycash_stock_freetext_fix (2026-12-30): autocomplete="off" combined
+        with list="..." suppresses the native suggestion dropdown in some browsers even though
+        typing still works — removed so the datalist suggestions actually show, as intended. -->
+        <input type="text" id="eqa-stock" list="eqa-stock-list" onchange="fetchEqaCmp()" placeholder="Type or select a stock…" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;color:var(--text);background:var(--bg2);outline:none;box-sizing:border-box;">
         <datalist id="eqa-stock-list">
           <option value="RELIANCE"></option><option value="TCS"></option><option value="INFY"></option><option value="HDFCBANK"></option>
           <option value="ICICIBANK"></option><option value="SBIN"></option><option value="ITC"></option><option value="LT"></option>
