@@ -818,21 +818,28 @@ list. A3 (Manage, #eq-admin-detail-box below) is unchanged — out of this corre
     <div class="grid2" style="margin-bottom:10px;">
       <div class="field">
         <div class="field-label">Stock</div>
-        <select id="eqa-stock" onchange="fetchEqaCmp()" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;color:var(--text);background:var(--bg2);outline:none;">
-          <option value="">Select stock…</option>
-          <option>RELIANCE</option><option>TCS</option><option>INFY</option><option>HDFCBANK</option>
-          <option>ICICIBANK</option><option>SBIN</option><option>ITC</option><option>LT</option>
-          <option>AXISBANK</option><option>KOTAKBANK</option><option>BHARTIARTL</option><option>HINDUNILVR</option>
-          <option>BAJFINANCE</option><option>MARUTI</option><option>SUNPHARMA</option><option>TITAN</option>
-          <option>ASIANPAINT</option><option>WIPRO</option><option>ULTRACEMCO</option><option>NESTLEIND</option>
-          <option>ADANIENT</option><option>ADANIPORTS</option><option>TATAMOTORS</option><option>TATASTEEL</option>
-          <option>JSWSTEEL</option><option>M&M</option><option>POWERGRID</option><option>NTPC</option>
-          <option>ONGC</option><option>COALINDIA</option><option>HCLTECH</option><option>TECHM</option>
-          <option>DRREDDY</option><option>CIPLA</option><option>DIVISLAB</option><option>BRITANNIA</option>
-          <option>HEROMOTOCO</option><option>BAJAJ-AUTO</option><option>EICHERMOT</option><option>GRASIM</option>
-          <option>UPL</option><option>INDUSINDBK</option><option>BAJAJFINSV</option><option>APOLLOHOSP</option>
-          <option>HINDALCO</option><option>SBILIFE</option><option>HDFCLIFE</option><option>SHREECEM</option>
-        </select>
+        <!-- checkpoint equitycash_stock_freetext (2026-12-30, owner-approved): BRD §6.1 requires
+        "search by stock name or symbol and select" — the fixed 48-stock dropdown blocked any
+        other stock. Now a free-text input backed by a <datalist> of the same 48 as suggestions:
+        typing still shows matching options (search-and-select UX), but any symbol can be typed
+        and submitted. An unrecognized symbol fails gracefully at the existing CMP-lookup step
+        (already-built "Symbol not resolved on the server" / manual-CMP-fallback path below) —
+        no new failure mode introduced. -->
+        <input type="text" id="eqa-stock" list="eqa-stock-list" autocomplete="off" onchange="fetchEqaCmp()" placeholder="Type or select a stock…" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;color:var(--text);background:var(--bg2);outline:none;box-sizing:border-box;">
+        <datalist id="eqa-stock-list">
+          <option value="RELIANCE"></option><option value="TCS"></option><option value="INFY"></option><option value="HDFCBANK"></option>
+          <option value="ICICIBANK"></option><option value="SBIN"></option><option value="ITC"></option><option value="LT"></option>
+          <option value="AXISBANK"></option><option value="KOTAKBANK"></option><option value="BHARTIARTL"></option><option value="HINDUNILVR"></option>
+          <option value="BAJFINANCE"></option><option value="MARUTI"></option><option value="SUNPHARMA"></option><option value="TITAN"></option>
+          <option value="ASIANPAINT"></option><option value="WIPRO"></option><option value="ULTRACEMCO"></option><option value="NESTLEIND"></option>
+          <option value="ADANIENT"></option><option value="ADANIPORTS"></option><option value="TATAMOTORS"></option><option value="TATASTEEL"></option>
+          <option value="JSWSTEEL"></option><option value="M&amp;M"></option><option value="POWERGRID"></option><option value="NTPC"></option>
+          <option value="ONGC"></option><option value="COALINDIA"></option><option value="HCLTECH"></option><option value="TECHM"></option>
+          <option value="DRREDDY"></option><option value="CIPLA"></option><option value="DIVISLAB"></option><option value="BRITANNIA"></option>
+          <option value="HEROMOTOCO"></option><option value="BAJAJ-AUTO"></option><option value="EICHERMOT"></option><option value="GRASIM"></option>
+          <option value="UPL"></option><option value="INDUSINDBK"></option><option value="BAJAJFINSV"></option><option value="APOLLOHOSP"></option>
+          <option value="HINDALCO"></option><option value="SBILIFE"></option><option value="HDFCLIFE"></option><option value="SHREECEM"></option>
+        </datalist>
       </div>
       <div class="field">
         <div class="field-label">Action</div>
@@ -7079,7 +7086,7 @@ async function submitEquityAdminCreate() {
   const isCandle = _eqaMode === 'candle';
   const candleTf = isCandle ? document.getElementById('eqa-candle-tf').value : '';
 
-  if (!stock) { alert('Select a stock.'); return; }
+  if (!stock) { alert('Enter a stock name or symbol.'); return; }
   if (!(entry > 0)) { alert('Enter a valid, positive entry price.'); return; }
   if (!(pubCmp > 0)) { alert('Enter the current market price (Publication CMP). BRD §6.1: required when no live market data feed is available.'); return; }
   if (!(sl > 0)) { alert('Enter a valid, positive Stop Loss.'); return; }
