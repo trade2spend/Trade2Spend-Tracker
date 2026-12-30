@@ -881,7 +881,7 @@ list. A3 (Manage, #eq-admin-detail-box below) is unchanged — out of this corre
     <div class="grid2" style="margin-bottom:10px;">
       <div class="field">
         <div class="field-label">Publication CMP ₹ *</div>
-        <input type="number" id="eqa-pub-cmp" step="0.05" placeholder="CMP right now" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;outline:none;box-sizing:border-box;">
+        <input type="number" id="eqa-pub-cmp" step="0.05" placeholder="CMP right now" oninput="_eqaCmpUserEdited = true;" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;outline:none;box-sizing:border-box;">
         <div id="eqa-cmp-status" style="font-size:11px;margin-top:4px;color:var(--muted2);"></div>
       </div>
       <div class="field">
@@ -923,6 +923,25 @@ list. A3 (Manage, #eq-admin-detail-box below) is unchanged — out of this corre
   </div>
 </div>
 <!-- /eq-admin-create-view -->
+
+<!-- checkpoint equitycash_publish_confirmation (2026-12-30): final-review-before-publish step for
+     Equity/Cash create, BRD §6.1/§9.2. Same bottom-sheet pattern as the existing #push-modal
+     (Options' Push to Members confirmation) — reused, not reinvented. -->
+<div id="eqa-review-modal" style="display:none;position:fixed;inset:0;z-index:400;background:rgba(0,0,0,0.55);align-items:flex-end;justify-content:center;">
+  <div style="background:#fff;border-radius:20px 20px 0 0;width:100%;max-width:480px;padding:20px;box-shadow:0 -8px 32px rgba(74,42,120,0.18);">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
+      <div style="font-size:15px;font-weight:700;color:#1a2030;">Review Before Publishing</div>
+      <button onclick="closeEquityReviewModal()" style="background:none;border:none;font-size:20px;color:#9ca3af;cursor:pointer;line-height:1;">×</button>
+    </div>
+    <div style="font-size:11px;font-weight:600;color:#9ca3af;text-transform:uppercase;letter-spacing:0.08em;margin-bottom:6px;">Trade Details</div>
+    <div id="eqa-review-preview" style="background:#f9f7ff;border:1px solid #ede8f5;border-radius:10px;padding:12px;font-size:12px;line-height:1.7;color:#1a2030;max-height:220px;overflow-y:auto;white-space:pre-wrap;margin-bottom:14px;"></div>
+    <div style="display:flex;gap:8px;">
+      <button onclick="closeEquityReviewModal()" style="flex:1;padding:11px;border-radius:10px;border:1px solid #e5e5e5;background:#fff;color:#9ca3af;font-weight:700;font-size:13px;cursor:pointer;font-family:'Space Grotesk',sans-serif;">← Edit</button>
+      <button id="eqa-review-confirm-btn" onclick="confirmEquityAdminPublish()" style="flex:1;padding:11px;border-radius:10px;border:none;background:#4a2a78;color:#fff;font-weight:700;font-size:13px;cursor:pointer;font-family:'Space Grotesk',sans-serif;">Confirm &amp; Publish</button>
+    </div>
+  </div>
+</div>
+<!-- /eqa-review-modal -->
 
 <!-- A3 — Manage Trade (shown when a list row is tapped) -->
 <div class="card" id="eq-admin-detail-box" style="display:none;">
@@ -6878,7 +6897,7 @@ function renderEquityAdminList(filter) {
     <th style="padding:8px 10px;text-align:left;white-space:nowrap;">Posted At</th>
     <th style="padding:8px 10px;text-align:left;white-space:nowrap;">CMP</th>
     <th style="padding:8px 10px;text-align:left;white-space:nowrap;">Current SL</th>
-    <th style="padding:8px 10px;text-align:left;white-space:nowrap;">T1 / T2</th>
+    <th style="padding:8px 10px;text-align:left;white-space:nowrap;">T1 / T2 / T3</th>
     <th style="padding:8px 10px;text-align:right;white-space:nowrap;">Action</th>
   </tr></thead><tbody>`;
   order.forEach(groupName => {
@@ -6959,10 +6978,20 @@ function selectEqaMode(mode) {
 // field exactly as the admin left it. Scoped to the Create form only — the Manage/Edit-Entry panel
 // is out of this feature's approved scope and is untouched.
 let _eqaCmpGen = 0;
+// checkpoint equitycash_cmp_race_fix (2026-12-30, owner-approved re-validation): _eqaCmpGen alone
+// only guarded against an OLDER stock selection's slow response landing after a NEWER selection's
+// fetch — it never guarded against a manual edit typed in between. _eqaCmpUserEdited closes that
+// gap: set the moment the admin types into the field (see eqa-pub-cmp's oninput below), checked
+// by the fetch's own success handler before it would overwrite. Reset on each new fetch attempt
+// (new stock pick) and on form reset — never touched anywhere else, so it can't mask a genuine
+// auto-fetch for the NEXT stock. The "latest value wins" rule itself is unchanged: a manual edit
+// is, by definition, later than a fetch that was already in flight when it was typed.
+let _eqaCmpUserEdited = false;
 async function fetchEqaCmp() {
   const stock = (document.getElementById('eqa-stock').value || '').trim().toUpperCase();
   const statusEl = document.getElementById('eqa-cmp-status');
   const gen = ++_eqaCmpGen; // guards against a slower earlier request overwriting a later stock pick
+  _eqaCmpUserEdited = false; // new fetch attempt for (possibly) a new stock — any earlier manual edit no longer applies to it
   if (!stock) { if (statusEl) statusEl.textContent = ''; return; }
   const secret = localStorage.getItem(_ak('t2s_execute_secret')) || '';
   if (!secret) { if (statusEl) statusEl.textContent = ''; return; } // not logged in — silently leave CMP for manual entry
@@ -6976,6 +7005,14 @@ async function fetchEqaCmp() {
     if (gen !== _eqaCmpGen) return; // a newer stock selection has since started its own fetch
     if (!statusEl) return;
     if (d && d.ok) {
+      if (_eqaCmpUserEdited) {
+        // Admin typed a manual CMP while this fetch was outstanding — that edit is later in time
+        // than this fetch, so under the "latest value wins" rule it stays authoritative. Inform,
+        // don't overwrite.
+        statusEl.textContent = `Live CMP ₹${d.ltp} fetched, but not applied — you already entered a value manually.`;
+        statusEl.style.color = 'var(--muted2)';
+        return;
+      }
       document.getElementById('eqa-pub-cmp').value = d.ltp;
       if (d.marketOpen) {
         statusEl.textContent = `✓ Live CMP fetched — editable, verify before publishing`;
@@ -7075,22 +7112,59 @@ async function submitEquityAdminCreate() {
   content += `\nHolding: ${holding}\nPublication CMP: ${pubCmp}`;
   if (reason) content += `\nReason: ${reason}`;
 
+  // checkpoint equitycash_publish_confirmation (2026-12-30, owner-approved re-validation): BRD
+  // §6.1/§9.2 require validation "immediately before publication" AND a separate "final
+  // publication confirmation" step — validation above still runs first and unchanged; once it
+  // passes, this now opens a review step instead of posting directly, reusing the same
+  // preview-then-confirm pattern already approved for Options' own Push to Members flow
+  // (openPushModal/_doOpenPushModal/confirmPushToMembers). Nothing about validation, the payload,
+  // or the business rules above this line changed.
+  _eqaPendingContent = content;
+  openEquityReviewModal(content);
+}
+
+let _eqaPendingContent = null;
+let _eqaPublishInFlight = false; // defense-in-depth against a double-tap on Confirm, on top of the button's own disabled state
+
+function openEquityReviewModal(content) {
+  document.getElementById('eqa-review-preview').textContent = content;
+  document.getElementById('eqa-review-modal').style.display = 'flex';
+}
+
+function closeEquityReviewModal() {
+  // Cancel/back out: no publish, no field changes — the create form behind this modal is
+  // untouched, exactly as it was when "Publish Trade" was first clicked.
+  document.getElementById('eqa-review-modal').style.display = 'none';
+}
+
+async function confirmEquityAdminPublish() {
+  if (_eqaPublishInFlight) return; // already publishing — ignore a second tap
+  const content = _eqaPendingContent;
+  if (!content) { closeEquityReviewModal(); return; } // nothing pending (e.g. stale modal state) — no-op, not an error
+  _eqaPublishInFlight = true;
+  const confirmBtn = document.getElementById('eqa-review-confirm-btn');
+  if (confirmBtn) { confirmBtn.disabled = true; confirmBtn.textContent = 'Publishing...'; }
   const btn = document.getElementById('eqa-create-send-btn');
-  btn.disabled = true; btn.textContent = 'Publishing...';
+  if (btn) { btn.disabled = true; }
   try {
     await sbPost('posts', { content, post_type: 'trade_alert', audience: 'all', allow_sharing: true, is_deleted: false, sent_at: new Date().toISOString() });
+    _eqaPendingContent = null;
     ['eqa-stock','eqa-entry','eqa-pub-cmp','eqa-sl','eqa-t1','eqa-t2','eqa-t3','eqa-reason'].forEach(id => { const el = document.getElementById(id); if (el) el.value = ''; });
     const _eqaCmpStatusEl = document.getElementById('eqa-cmp-status'); if (_eqaCmpStatusEl) _eqaCmpStatusEl.textContent = '';
     _eqaCmpGen++; // invalidate any still-in-flight CMP fetch so it can't populate the now-reset field
+    _eqaCmpUserEdited = false;
     selectEqaMode('candle');
     selectEqaAction('BUY');
+    closeEquityReviewModal();
     closeEquityAdminCreateScreen();
     fetchEquityAdminList();
   } catch (e) {
     console.error('Equity admin create failed:', e);
     alert('Failed to publish. Check connection.');
   } finally {
-    btn.disabled = false; btn.textContent = 'Publish Trade →';
+    _eqaPublishInFlight = false;
+    if (confirmBtn) { confirmBtn.disabled = false; confirmBtn.textContent = 'Confirm & Publish'; }
+    if (btn) { btn.disabled = false; btn.textContent = 'Publish Trade →'; }
   }
 }
 
