@@ -827,8 +827,15 @@ list. A3 (Manage, #eq-admin-detail-box below) is unchanged — out of this corre
         no new failure mode introduced. -->
         <!-- checkpoint equitycash_stock_freetext_fix (2026-12-30): autocomplete="off" combined
         with list="..." suppresses the native suggestion dropdown in some browsers even though
-        typing still works — removed so the datalist suggestions actually show, as intended. -->
-        <input type="text" id="eqa-stock" list="eqa-stock-list" onchange="fetchEqaCmp()" placeholder="Type or select a stock…" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;color:var(--text);background:var(--bg2);outline:none;box-sizing:border-box;">
+        typing still works — removed so the datalist suggestions actually show, as intended.
+        checkpoint equitycash_stock_appearance_fix (2026-12-30): the app-wide rule at line ~123
+        (".field select,.field input,.field textarea{...appearance:none}") strips native rendering
+        from every field in this app — for a plain text input that's cosmetic (no dropdown involved),
+        but for THIS list-backed input it also suppresses the browser's own suggestion popup, the
+        same underlying mechanism already flagged elsewhere as removing selects' dropdown chevrons.
+        Restored with an inline override (wins over the class rule) scoped to only this one field —
+        the shared rule itself is untouched, so no other field is affected. -->
+        <input type="text" id="eqa-stock" list="eqa-stock-list" onchange="fetchEqaCmp()" placeholder="Type or select a stock…" style="width:100%;border:1px solid var(--border2);border-radius:var(--radius-sm);padding:9px;font-size:14px;font-family:'Space Grotesk',sans-serif;color:var(--text);background:var(--bg2);outline:none;box-sizing:border-box;appearance:auto;-webkit-appearance:auto;">
         <datalist id="eqa-stock-list">
           <option value="RELIANCE"></option><option value="TCS"></option><option value="INFY"></option><option value="HDFCBANK"></option>
           <option value="ICICIBANK"></option><option value="SBIN"></option><option value="ITC"></option><option value="LT"></option>
@@ -3805,7 +3812,7 @@ async function _uatPinInit() {
   }
   if (mobileInput) { mobileInput.style.display = 'none'; mobileInput.value = ''; }
   try {
-    const r = await fetch('https://api.trade2spend.com/uat-admin-pub', {
+    const r = await fetch('https://api.trade2spend.com/uat-api/uat-admin-pub', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'lock_status', admin_id: adminId })
     });
@@ -3956,7 +3963,7 @@ async function checkPin() {
   let d;
   try {
     // checkpoint uat_admin_login — UAT build checks the PIN against the UAT DB only.
-    const r = await fetch(_isUatBuild() ? 'https://api.trade2spend.com/uat-admin-verify-pin' : 'https://api.trade2spend.com/admin-verify-pin', {
+    const r = await fetch(_isUatBuild() ? 'https://api.trade2spend.com/uat-api/uat-admin-verify-pin' : 'https://api.trade2spend.com/admin-verify-pin', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body)
     });
@@ -6763,7 +6770,7 @@ function cap2dec(input){
 }
 
 // ── SUPABASE (via VM proxy — key lives in server .env, never here) ──
-const UAT_PROXY = 'https://api.trade2spend.com';
+const UAT_PROXY = 'https://api.trade2spend.com/uat-api';
 
 // checkpoint uat_door3_posts_admin_sb (2026-11-24) — posts no longer has its own carve-out to
 // the old static-token /uat-sb door (removed entirely, along with UAT_TOKEN). Every call,
