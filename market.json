@@ -1,22 +1,22 @@
 {
   "marketOpen": true,
-  "lastUpdated": "2026-12-31T10:19:50.605Z",
+  "lastUpdated": "2027-01-01T03:45:06.017Z",
   "dataSource": "broker",
   "indices": {
     "NIFTY": {
-      "price": 25309.9,
-      "change": 231.25,
-      "changePct": 0.92
+      "price": 25170.9,
+      "change": -139,
+      "changePct": -0.55
     },
     "SENSEX": {
-      "price": 82249.19,
-      "change": 702.77,
-      "changePct": 0.86
+      "price": 81885.65,
+      "change": -363.54,
+      "changePct": -0.44
     },
     "BANKNIFTY": {
-      "price": 62959.55,
-      "change": 306.1,
-      "changePct": 0.49
+      "price": 62466.65,
+      "change": -492.9,
+      "changePct": -0.78
     }
   },
   "indexSources": {
@@ -283,78 +283,5 @@
       "change": 0
     }
   ],
-  "losers": [
-    {
-      "symbol": "ULTRACEMCO",
-      "price": 11590,
-      "change": -3.38
-    },
-    {
-      "symbol": "SUNPHARMA",
-      "price": 2136,
-      "change": -3.18
-    },
-    {
-      "symbol": "GRASIM",
-      "price": 3120.2,
-      "change": -1.76
-    },
-    {
-      "symbol": "TITAN",
-      "price": 4721,
-      "change": -1.55
-    },
-    {
-      "symbol": "TMPV",
-      "price": 246.4,
-      "change": -1.22
-    },
-    {
-      "symbol": "ONGC",
-      "price": 217.33,
-      "change": -1.01
-    },
-    {
-      "symbol": "BAJFINANCE",
-      "price": 1104.1,
-      "change": -1.01
-    },
-    {
-      "symbol": "DRREDDY",
-      "price": 1314.8,
-      "change": -0.76
-    },
-    {
-      "symbol": "NESTLEIND",
-      "price": 1283.8,
-      "change": -0.49
-    },
-    {
-      "symbol": "SBILIFE",
-      "price": 1725,
-      "change": -0.4
-    },
-    {
-      "symbol": "ADANIENT",
-      "price": 2248.5,
-      "change": -0.35
-    },
-    {
-      "symbol": "CIPLA",
-      "price": 1508.3,
-      "change": -0.34
-    },
-    {
-      "symbol": "POWERGRID",
-      "price": 272.9,
-      "change": -0.29
-    },
-    {
-      "symbol": "INFY",
-      "price": 1086.4,
-      "change": -0.15
-    }
-  ],
-  "optionHighs": {},
-  "optionLows": {}
+  "losers": []
 }
